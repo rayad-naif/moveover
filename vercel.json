@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "functions": { "api/index.js": { "maxDuration": 60, "includeFiles": "{src,public}/**" } },
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api/index" },
+    { "source": "/oauth/(.*)", "destination": "/api/index" },
+    { "source": "/webhooks/(.*)", "destination": "/api/index" },
+    { "source": "/health", "destination": "/api/index" }
+  ],
+  "headers": [{ "source": "/(.*)", "headers": [
+    { "key": "Content-Security-Policy", "value": "default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors *" },
+    { "key": "X-Content-Type-Options", "value": "nosniff" }
+  ] }],
+  "crons": [{ "path": "/api/cron", "schedule": "23 4 * * *" }]
+}

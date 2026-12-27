@@ -1,0 +1,19 @@
+{
+  "name": "moveover",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "CRM migration app for the CRM Marketplace: HubSpot, Salesforce, Pipedrive, monday, Skool and CSV",
+  "scripts": {
+    "start": "node src/server.js",
+    "demo": "DEMO_MODE=1 node src/server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=20.19"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "mongodb": "^7.10.1"
+  }
+}

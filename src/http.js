@@ -1,0 +1,50 @@
+export class ApiError extends Error {
+  constructor(message, { status = 0, body = null, unknown = false } = {}) { super(message); this.status = status; this.body = body; this.unknown = unknown; }
+}
+export class UserError extends Error { constructor(message, status = 400) { super(message); this.status = status; } }
+export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const messageOf = (b, status) => {
+  const m = b?.message ?? b?.error_description ?? b?.error ?? b?.errors?.[0]?.message ?? b?.[0]?.message;
+  return (Array.isArray(m) ? m.join('; ') : typeof m === 'string' ? m : `HTTP ${status}`).slice(0, 400);
+};
+
+/**
+ * JSON request with a timeout, 429 back-off, and retries only where repeating is safe.
+ * `idempotent: false` marks creates: after a timeout or 5xx we cannot know whether the record was made,
+ * so the error is flagged `unknown` and never retried automatically.
+ */
+export async function request(url, { method = 'GET', headers = {}, json, form, idempotent = method !== 'POST', timeout = 25000, retries = 4, label = 'API' } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    let res, body;
+    try {
+      res = await fetch(url, {
+        method, redirect: 'error', signal: AbortSignal.timeout(timeout),
+        headers: { Accept: 'application/json', ...(json !== undefined && { 'Content-Type': 'application/json' }), ...headers },
+        body: json !== undefined ? JSON.stringify(json) : form ? new URLSearchParams(form) : undefined,
+      });
+      const text = await res.text();
+      try { body = text ? JSON.parse(text) : {}; } catch { body = { message: text.replace(/<[^>]+>/g, ' ').trim().slice(0, 200) }; }
+    } catch (e) {
+      if (idempotent && attempt < retries) { await sleep(400 * 2 ** attempt); continue; }
+      throw new ApiError(`${label} did not answer (${e.cause?.code || e.name})`, { unknown: !idempotent });
+    }
+    if (res.ok) return body;
+    if (res.status === 429 && attempt < retries) {
+      const after = Number(res.headers.get('retry-after')) || Number(res.headers.get('x-ratelimit-interval-milliseconds')) / 1000 || 2 ** attempt;
+      await sleep(Math.min(after, 12) * 1000); continue;
+    }
+    if (res.status >= 500 && idempotent && attempt < retries) { await sleep(400 * 2 ** attempt); continue; }
+    throw new ApiError(`${label}: ${messageOf(body, res.status)}`, { status: res.status, body, unknown: res.status >= 500 && !idempotent });
+  }
+}
+
+/** Run fn over items with limited concurrency, keeping order. After a failure no new item starts, and running ones finish first. */
+export async function pool(items, size, fn) {
+  const out = new Array(items.length); let i = 0, failed = false, error;
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, async () => {
+    while (!failed && i < items.length) { const n = i++; try { out[n] = await fn(items[n], n); } catch (e) { if (!failed) { failed = true; error = e; } } }
+  }));
+  if (failed) throw error;
+  return out;
+}

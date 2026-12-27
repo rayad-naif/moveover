@@ -1,0 +1,23 @@
+# Keeps migrations and syncs moving when nobody has the app open.
+# Vercel's free plan runs scheduled jobs once a day only. On Vercel Pro, delete this file and
+# set the schedule in vercel.json to "*/2 * * * *" instead.
+# Needs two repository secrets: APP_URL (no trailing slash) and CRON_SECRET.
+name: Background runs
+on:
+  schedule: [{ cron: '*/5 * * * *' }]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      APP_URL: ${{ secrets.APP_URL }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
+    steps:
+      - run: |
+          if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then echo "Secrets not set, skipping."; exit 0; fi
+          for i in 1 2 3 4; do
+            out=$(curl -fsS --max-time 70 -H "Authorization: Bearer $CRON_SECRET" "$APP_URL/api/cron"); echo "$out"
+            case "$out" in *'"worked":0'*) exit 0;; esac
+          done
