@@ -63,3 +63,21 @@ test('values are cleaned safely', () => {
   assert.equal(number('$1,234.50'), 1234.5); assert.equal(number('1.234,50 €'), 1234.5); assert.equal(number('(20)'), -20); assert.equal(number('n/a'), null); assert.equal(number('12,500'), 12500);
   assert.equal(text('<p>A&amp;B</p><p>C</p>'), 'A&B\nC'); assert.deepEqual(convert('a;b', { type: 'multiselect', options: [{ value: 'a', label: 'A' }] }, 'multiselect'), ['A', 'b']);
 });
+
+test('Pipedrive: archived deals are read after the active ones', async () => {
+  mock((u) => ({ data: [{ id: u.pathname.endsWith('/archived') ? 2 : 1, title: 'D', status: 'won' }], additional_data: { next_cursor: u.searchParams.has('cursor') ? null : 'n1' } }));
+  const ids = []; let cursor = null; do { const r = await pipedrive.page({ token: 't' }, { key: 'deals' }, { cursor }); ids.push(r.records[0].id); cursor = r.next; } while (cursor);
+  assert.deepEqual(ids, ['1', '1', '2', '2']);
+  assert.deepEqual(calls.map((c) => { const u = new URL(c.url); return u.pathname + ' ' + u.searchParams.get('cursor'); }), ['/api/v2/deals null', '/api/v2/deals n1', '/api/v2/deals/archived null', '/api/v2/deals/archived n1']);
+  mock(() => ({ data: [{ id: 1 }], additional_data: { next_cursor: null } }));
+  assert.equal((await pipedrive.page({ token: 't' }, { key: 'persons' }, {})).next, null);
+});
+
+test('Salesforce: archived tasks are included and deleted ones are not', async () => {
+  mock((u) => u.pathname.endsWith('/token') ? { access_token: 'a', instance_url: 'https://arch.my.salesforce.com' } : u.pathname.endsWith('/services/data') ? [{ version: '67.0' }] : { records: [], totalSize: 0 });
+  const c = { domain: 'arch.my.salesforce.com', clientId: 'i', clientSecret: 's' };
+  await salesforce.page(c, { key: 'Task', role: 'tasks' }, { cursor: '00T1' }); await salesforce.page(c, { key: 'Contact', role: 'contacts' }, {});
+  const [task, contact] = calls.slice(-2).map((x) => new URL(x.url));
+  assert.equal(task.pathname, '/services/data/v67.0/queryAll'); assert.match(task.searchParams.get('q'), /WHERE Id > '00T1' AND IsDeleted = false ORDER BY Id/);
+  assert.equal(contact.pathname, '/services/data/v67.0/query'); assert.doesNotMatch(contact.searchParams.get('q'), /IsDeleted/);
+});

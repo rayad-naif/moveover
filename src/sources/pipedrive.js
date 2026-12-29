@@ -44,6 +44,8 @@ const scalar = (v) => {
 const str = (v) => (v == null ? null : String(v));
 const list = (...v) => v.filter((x) => x != null).map(String);
 
+const ARCHIVED = 'archived:';
+
 export async function page(c, object, { cursor, limit = 50, since }) {
   const q = new URLSearchParams({ limit });
   if (since) q.set('updated_since', since.replace(/\.\d+Z$/, 'Z'));
@@ -53,9 +55,11 @@ export async function page(c, object, { cursor, limit = 50, since }) {
     const r = await call(c, `/v1/notes?${q}`); const p = r.additional_data?.pagination;
     return { next: p?.more_items_in_collection ? String(p.next_start) : null, records: (r.data || []).map((n) => ({ id: String(n.id), fields: {}, body: n.content, at: n.add_time, updatedAt: n.update_time, contacts: list(n.person_id), companies: list(n.org_id), deals: list(n.deal_id) })) };
   }
-  if (cursor) q.set('cursor', cursor);
-  const r = await call(c, `/api/v2/${object.key}?${q}`);
-  return { next: r.additional_data?.next_cursor || null, records: (r.data || []).filter((x) => !x.is_deleted).map((x) => {
+  // Pipedrive lists archived deals separately, so read them after the active ones.
+  const old = object.key === 'deals' && !!cursor?.startsWith(ARCHIVED), at = old ? cursor.slice(ARCHIVED.length) : cursor;
+  if (at) q.set('cursor', at);
+  const r = await call(c, `/api/v2/${object.key}${old ? '/archived' : ''}?${q}`), more = r.additional_data?.next_cursor;
+  return { next: more ? (old ? ARCHIVED : '') + more : object.key === 'deals' && !old ? ARCHIVED : null, records: (r.data || []).filter((x) => !x.is_deleted).map((x) => {
     const f = {};
     for (const [k, v] of Object.entries({ ...x, ...(x.custom_fields || {}) })) if (k !== 'custom_fields') f[k] = scalar(v);
     if (x.emails) f.email = scalar(x.emails);

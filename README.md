@@ -34,7 +34,7 @@ Open http://localhost:3000/app. The demo simulates both CRMs, so no accounts are
 | --- | --- | --- | --- |
 | HubSpot | Service key | Contacts, companies, deals, custom objects, notes, tasks, workflow outlines | Emails, calls, files, sites, forms |
 | Salesforce | External Client App, client credentials flow | Contacts, leads, accounts, opportunities, custom objects, classic notes, tasks, Flow names | Files, enhanced notes, email history |
-| Pipedrive | API token | People, organizations, deals, notes, activities | Automations (no API), files, emails |
+| Pipedrive | API token | People, organizations, deals (archived too), notes, activities | Automations (no API), files, emails |
 | monday.com | API token | Boards as contacts, companies, deals or custom objects; updates as notes | Automations (no API), files, mirror and formula columns |
 | Skool | Member CSV export | Members and their answers, tier and so on. Classroom through the Course builder | Posts, comments, points, payment methods (no API or export) |
 | CSV | Upload | Contacts, companies, deals, notes, tasks | |
@@ -97,8 +97,8 @@ Checked against each vendor's published documentation on 29 December 2026.
 | --- | --- | --- |
 | CRM | `Version: v4` | Webhook keys are fetched by key ID, as documented since 17 December 2026 |
 | HubSpot | `2026-09` | Workflows are still read from `/automation/v4` |
-| Salesforce | Newest the org offers | Read from `/services/data`. Uses an External Client App |
-| Pipedrive | v2 | Notes and users exist only in v1 |
+| Salesforce | Newest the org offers | Read from `/services/data`. Uses an External Client App. Tasks use `queryAll`, so archived ones are included |
+| Pipedrive | v2 | Notes and users exist only in v1. Archived deals come from `/deals/archived` |
 | monday.com | `2026-10` | |
 | Skool | No API | Member CSV export |
 

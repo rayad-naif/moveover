@@ -31,7 +31,9 @@ async function call(c, path) {
   const go = async (a) => request(a.base + (await version(a)) + path, { label: 'Salesforce', headers: { Authorization: `Bearer ${a.token}` } });
   try { return await go(await auth(c)); } catch (e) { if (e.status !== 401) throw e; return go(await auth(c, true)); }
 }
-const soql = (c, q) => call(c, `/query?q=${encodeURIComponent(q)}`);
+// Salesforce archives old completed tasks, and only queryAll returns them. It returns deleted ones too, so those are filtered out.
+const soql = (c, q, all) => call(c, `/${all ? 'queryAll' : 'query'}?q=${encodeURIComponent(q)}`);
+const hasArchive = (key) => key === 'Task';
 
 export async function connect(c) {
   const r = await soql(c, 'SELECT Name FROM Organization LIMIT 1');
@@ -46,7 +48,7 @@ export async function discover(c) {
     if (!all.some((s) => s.name === key)) return null;
     try {
       const d = await call(c, `/sobjects/${key}/describe`);
-      const count = (await soql(c, `SELECT COUNT() FROM ${key}`)).totalSize;
+      const count = (await soql(c, `SELECT COUNT() FROM ${key}${hasArchive(key) ? ' WHERE IsDeleted = false' : ''}`, hasArchive(key))).totalSize;
       const fields = d.fields.filter((f) => !['address', 'location', 'base64', 'complexvalue'].includes(f.type) && f.name !== 'Id').map((f) => ({
         key: f.name, label: f.label, custom: f.custom, type: TYPES[f.type] || 'text', ...(f.referenceTo?.length && { ref: f.referenceTo }),
         ...(f.picklistValues?.length && { options: f.picklistValues.filter((v) => v.active).map((v) => ({ value: v.value, label: v.label })) }),
@@ -83,9 +85,10 @@ export async function page(c, object, { cursor, fields = [], limit = 50, since }
   const where = [];
   if (cursor) where.push(`Id > '${cursor.replace(/[^A-Za-z0-9]/g, '')}'`);
   if (since) where.push(`SystemModstamp > ${new Date(since).toISOString()}`);
+  if (hasArchive(object.key)) where.push('IsDeleted = false');
   if (object.key === 'Lead') where.push('IsConverted = false');
   // Paging by Id keeps its place even when the job pauses for days.
-  const r = await soql(c, `SELECT ${sel.join(', ')} FROM ${object.key}${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY Id LIMIT ${Number(limit)}`);
+  const r = await soql(c, `SELECT ${sel.join(', ')} FROM ${object.key}${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY Id LIMIT ${Number(limit)}`, hasArchive(object.key));
   const records = r.records.map((x) => ({
     id: x.Id, createdAt: x.CreatedDate, updatedAt: x.LastModifiedDate, owner: x.OwnerId || null,
     fields: Object.fromEntries(Object.entries(x).filter(([k, v]) => k !== 'attributes' && (v === null || typeof v !== 'object'))),
