@@ -14,7 +14,7 @@ const as = async (who) => { const { token } = await (await fetch(base + '/api/se
 const client = (token) => async (method, p, body) => { const r = await fetch(base + '/api' + p, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: body && JSON.stringify(body) }); const t = await r.text(); let j; try { j = JSON.parse(t); } catch { j = t; } return { status: r.status, body: j }; };
 
 test('whole journey over HTTP', async () => {
-  const a = await as('agency'); const { body: { id } } = await a('POST', '/migrations', { source: 'pipedrive', locationId: 'loc_harbor' }); assert.ok(id);
+  const a = await as('company'); const { body: { id } } = await a('POST', '/migrations', { source: 'pipedrive', locationId: 'loc_harbor' }); assert.ok(id);
   assert.equal((await a('POST', `/migrations/${id}/connect`, { token: 'x' })).status, 200);
   let m = (await a('GET', `/migrations/${id}`)).body; assert.equal(m.creds, undefined); assert.equal(m.connected, true);
   assert.deepEqual((await a('PUT', `/migrations/${id}/plan`, m.plan)).body.problems, []);
@@ -26,23 +26,23 @@ test('whole journey over HTTP', async () => {
   const wf = await a('POST', `/migrations/${id}/automations`, { name: 'Follow up', text: 'Wait 2 days\nSMS: Hello\nCall them' }); assert.equal(wf.status, 200); assert.equal(wf.body.todo.length, 1); assert.equal(demoWorld('loc_harbor').workflows.at(-1).definition.edges.length, 1);
   const co = await a('POST', '/tools/course', { title: 'C', locationId: 'loc_harbor', outline: '# M1\n## L1 | https://youtu.be/abc\nHi\n## L2' }); assert.deepEqual([co.body.done, co.body.lessons], [true, 2]);
 });
-test('clients cannot see other accounts or agency settings', async () => {
-  const a = await as('agency'), c = await as('client'); const { body: { id } } = await a('POST', '/migrations', { source: 'hubspot', locationId: 'loc_harbor' });
-  assert.equal((await c('GET', `/migrations/${id}`)).status, 404); assert.equal((await c('GET', '/agency')).status, 403); assert.equal((await c('GET', '/locations')).status, 403);
+test('clients cannot see other accounts or company settings', async () => {
+  const a = await as('company'), c = await as('client'); const { body: { id } } = await a('POST', '/migrations', { source: 'hubspot', locationId: 'loc_harbor' });
+  assert.equal((await c('GET', `/migrations/${id}`)).status, 404); assert.equal((await c('GET', '/company')).status, 403); assert.equal((await c('GET', '/locations')).status, 403);
   const mine = (await c('POST', '/migrations', { source: 'hubspot', locationId: 'loc_harbor' })).body.id; assert.equal((await (await getStore()).get('migrations', mine)).locationId, 'loc_sunset');
   const other = client(signSession({ c: 'another', agency: true, admin: true })); assert.equal((await other('GET', `/migrations/${id}`)).status, 404);
   const staff = client(signSession({ c: 'demo_agency', agency: true, admin: false })); assert.equal((await staff('DELETE', `/migrations/${id}`)).status, 403);
   assert.equal((await client('bad.token')('GET', '/me')).status, 401);
 });
 test('clients pay before the full import, agencies do not', async () => {
-  const a = await as('agency'), c = await as('client'); assert.equal((await a('PUT', '/agency', { price: 999, currency: 'usd' })).status, 400);
-  assert.equal((await a('PUT', '/agency', { price: 999, currency: 'usd', stripeKey: 'sk_test_abc123', brand: { name: 'Acme' } })).status, 200); assert.equal((await a('GET', '/agency')).body.stripe, true);
+  const a = await as('company'), c = await as('client'); assert.equal((await a('PUT', '/company', { price: 999, currency: 'usd' })).status, 400);
+  assert.equal((await a('PUT', '/company', { price: 999, currency: 'usd', stripeKey: 'sk_test_abc123', brand: { name: 'Acme' } })).status, 200); assert.equal((await a('GET', '/company')).body.stripe, true);
   const { body: { id } } = await c('POST', '/migrations', { source: 'hubspot' }); await c('POST', `/migrations/${id}/connect`, { token: 'x' });
   assert.equal((await c('POST', `/migrations/${id}/run`, { mode: 'full' })).status, 402); assert.equal((await c('POST', `/migrations/${id}/checkout`)).body.paid, true); assert.equal((await c('POST', `/migrations/${id}/run`, { mode: 'full' })).status, 200);
-  await a('PUT', '/agency', { price: 0, removeStripe: true });
+  await a('PUT', '/company', { price: 0, removeStripe: true });
 });
 test('plans from the browser are checked', async () => {
-  const a = await as('agency'), { body: { id } } = await a('POST', '/migrations', { source: 'hubspot', locationId: 'loc_peak' }); await a('POST', `/migrations/${id}/connect`, { token: 'x' });
+  const a = await as('company'), { body: { id } } = await a('POST', '/migrations', { source: 'hubspot', locationId: 'loc_peak' }); await a('POST', `/migrations/${id}/connect`, { token: 'x' });
   const { plan } = (await a('GET', `/migrations/${id}`)).body; plan.objects.contacts.fields.forEach((f) => { f.to = 'cf:made-up'; }); plan.objects.contacts.target = 'notes'; plan.owners.o1 = 'nobody';
   const r = (await a('PUT', `/migrations/${id}/plan`, plan)).body; assert.ok(r.problems.length); assert.equal(r.plan.objects.contacts.target, 'contacts'); assert.equal(r.plan.owners.o1, ''); assert.ok(r.plan.objects.contacts.fields.every((f) => f.to === 'skip'));
 });
@@ -66,7 +66,7 @@ test('recipes and outlines', () => {
   assert.throws(() => parseOutline('## L | javascript:alert(1)')); assert.ok(!lessonHtml({ link: null, body: ['<img onerror=x>'] }).includes('<img'));
 });
 test('CSV with awkward headers imports end to end', async () => {
-  const a = await as('agency'), { body: { id } } = await a('POST', '/migrations', { source: 'csv', locationId: 'loc_peak' });
+  const a = await as('company'), { body: { id } } = await a('POST', '/migrations', { source: 'csv', locationId: 'loc_peak' });
   await a('POST', `/migrations/${id}/upload`, { object: 'contacts', part: 0, last: true, name: 'a.csv', headers: ['First Name', 'E-mail 1 - Value', 'Plan.Level', '$cost', '__proto__'], rows: [['Zed', 'zed@mail.example', 'Gold', '12', 'x'], ['Yan', 'yan@mail.example', '', '', '']] });
   await a('POST', `/migrations/${id}/upload`, { object: 'deals', part: 0, last: true, name: 'd.csv', headers: ['Deal Name', 'Contact Email', 'Stage', 'Amount', 'Status'], rows: [['Big', 'ZED@mail.example', 'Demo', '$1,200.00', 'won']] });
   const c = await a('POST', `/migrations/${id}/connect`, {}); assert.equal(c.status, 200, JSON.stringify(c.body)); const { plan } = (await a('GET', `/migrations/${id}`)).body;

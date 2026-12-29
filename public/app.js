@@ -29,7 +29,7 @@ const save = (name, text, type) => { const a = h('a', { href: URL.createObjectUR
 
 async function boot() {
   cfg = await api('GET', '/config');
-  if (cfg.demo) token = (await api('POST', '/session', { as: new URLSearchParams(location.search).get('as') || 'agency' })).token;
+  if (cfg.demo) token = (await api('POST', '/session', { as: new URLSearchParams(location.search).get('as') || 'company' })).token;
   else {
     if (window.parent === window) return $app.replaceChildren(h('main.note', h('h1', cfg.appName), h('p', 'Open this app from the left menu inside your CRM.'), h('p', cfg.installUrl && h('a', { href: cfg.installUrl }, 'Install it'), ' ', h('a', { href: '/docs' }, 'Read the guide'))));
     const payload = await new Promise((ok, no) => {
@@ -46,21 +46,21 @@ function theme() {
   const [r, g, b] = [1, 3, 5].map((i) => { const v = parseInt(c.slice(i, i + 2), 16) / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }), l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
   const s = document.documentElement.style; s.setProperty('--accent', c); s.setProperty('--accent-ink', l > 0.36 ? '#14211f' : '#fff');
 }
-const PAGES = () => [['migrations', 'Migrations'], ['course', 'Course builder'], ['site', 'Website mover'], ...(me.agency ? [['agency', 'Agency settings']] : [])];
+const PAGES = () => [['migrations', 'Migrations'], ['course', 'Course builder'], ['site', 'Website mover'], ...(me.company ? [['company', 'Company settings']] : [])];
 async function draw() {
   const v = ++view, name = me.brand?.name || cfg.appName; document.title = name;
   const main = h('main.wrap', h('p.soft', { role: 'status' }, 'Loading…'));
   $app.replaceChildren(h('header.top', h('div.brand', me.brand?.logo ? h('img', { src: me.brand.logo, alt: name }) : name), h('nav.main', { 'aria-label': 'Main' }, PAGES().map(([k, t]) => h('a', { href: '#', 'aria-current': state.page === k ? 'page' : null, onclick: (e) => { e.preventDefault(); Object.assign(state, { page: k, id: null }); draw(); } }, t))), cfg.demo && h('span.pill.warn', 'Demo data')), main);
-  try { const c = await (state.id ? migration : { migrations: home, course, site, agency }[state.page])(v); if (v === view) main.replaceChildren(...[c].flat().filter(Boolean)); } catch (e) { if (v === view) main.replaceChildren(h('p.msg.bad', e.message), h('div', h('button', { onclick: draw }, 'Try again'))); }
+  try { const c = await (state.id ? migration : { migrations: home, course, site, company }[state.page])(v); if (v === view) main.replaceChildren(...[c].flat().filter(Boolean)); } catch (e) { if (v === view) main.replaceChildren(h('p.msg.bad', e.message), h('div', h('button', { onclick: draw }, 'Try again'))); }
 }
 const open = (id, tab = 'source') => { Object.assign(state, { page: 'migrations', id, tab }); draw(); };
 
 // ---- list ----
 async function home() {
-  const [list, locs] = await Promise.all([api('GET', '/migrations'), me.agency && !me.location ? api('GET', '/locations') : []]);
+  const [list, locs] = await Promise.all([api('GET', '/migrations'), me.company && !me.location ? api('GET', '/locations') : []]);
   let source = null, loc = me.location || '';
   const go = h('button.primary', { disabled: true, onclick: act(async () => { const { id } = await api('POST', '/migrations', { source, locationId: loc }); open(id); }) }, 'Start migration');
-  const ready = () => { go.disabled = !source || (!loc && me.agency); };
+  const ready = () => { go.disabled = !source || (!loc && me.company); };
   const picks = h('div.sources', Object.entries(me.sources).map(([k, s]) => h('button', { 'aria-pressed': 'false', onclick: (e) => { source = k; for (const b of picks.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); ready(); } }, s.name, h('small', s.kind === 'api' ? 'Connects directly' : 'Upload exports'))));
   return [h('div', h('h1', 'Move a business into your CRM'), h('p.soft', 'Check the old data, map it, test on a few records, then move everything.')),
     h('section.card', h('h2', 'Where are you moving from?'), picks, locs.length > 0 && field('Move into', select('', [['', 'Choose an account'], ...locs.map((l) => [l.id, l.name])], (x) => { loc = x; ready(); })), h('div', go)),
@@ -202,7 +202,7 @@ async function tabReport(m) {
 }
 
 // ---- tools ----
-async function picker() { if (!me.agency || me.location) return { el: null, get: () => me.location }; const l = await api('GET', '/locations'); let v = ''; return { el: field('Create it in', select('', [['', 'Choose an account'], ...l.map((x) => [x.id, x.name])], (x) => (v = x))), get: () => v }; }
+async function picker() { if (!me.company || me.location) return { el: null, get: () => me.location }; const l = await api('GET', '/locations'); let v = ''; return { el: field('Create it in', select('', [['', 'Choose an account'], ...l.map((x) => [x.id, x.name])], (x) => (v = x))), get: () => v }; }
 async function course() {
   const p = await picker(), title = h('input', { maxLength: 150, placeholder: 'Client Accelerator' }), text = h('textarea.code', { rows: 14, placeholder: '# Module 1: Getting started\n## Welcome | https://www.loom.com/share/abc123\nWatch this first.\n\n## Set your goals\nWrite down three goals.\n\n# Module 2: First clients\n## Your offer | https://youtu.be/abc123' }), out = h('div'); let id = null;
   text.addEventListener('input', () => { id = null; }); title.addEventListener('input', () => { id = null; });
@@ -221,9 +221,9 @@ async function site() {
   };
   return [h('div', h('h1', 'Website mover'), h('p.soft', 'Your CRM does not let apps create website pages, so this turns an existing page into clean code you can paste in.')), h('section.card', field('Page address', url), h('label.check', own, h('span', 'I own this website or have permission to copy it')), h('div', h('button.primary', { onclick: act(() => load(url.value)) }, 'Get page'))), out];
 }
-async function agency() {
-  const a = await api('GET', '/agency'), b = a.brand, name = h('input', { value: b.name || '', maxLength: 60, placeholder: cfg.appName }), logo = h('input', { type: 'url', value: b.logo || '', placeholder: 'https://…/logo.png' }), color = h('input', { type: 'color', value: b.color || '#0b6b5d' }), price = h('input', { type: 'number', min: 0, step: 'any', value: a.price }), cur = h('input', { value: a.currency, maxLength: 3 }), key = h('input', { type: 'password', autocomplete: 'off', placeholder: a.stripe ? 'Saved. Enter a new one to replace it.' : 'rk_live_…' });
-  const put = (x) => act(async () => { await api('PUT', '/agency', { brand: { name: name.value, logo: logo.value, color: color.value }, price: price.value, currency: cur.value, stripeKey: key.value, ...x }); me = await api('GET', '/me'); theme(); toast('Saved.'); draw(); });
-  return [h('h1', 'Agency settings'), h('section.card', h('h2', 'Your brand'), h('div.grid2', field('App name', name), field('Logo address', logo), field('Colour', color))), h('section.card', h('h2', 'Sell migrations to your clients'), h('p.soft', 'Clients can check their data and run a test for free, then pay you to unlock the full import. The money goes straight to your Stripe account. Migrations you run yourself are never charged.'), h('div.grid2', field('Price per migration', price, 'Set 0 to make it free.'), field('Currency', cur), field('Stripe key', key, 'Use a restricted key with write access to Checkout Sessions.')), a.stripe && h('div', h('button.danger', { onclick: put({ removeStripe: true, price: 0 }) }, 'Remove Stripe key'))), h('div', h('button.primary', { onclick: put({}) }, 'Save'))];
+async function company() {
+  const a = await api('GET', '/company'), b = a.brand, name = h('input', { value: b.name || '', maxLength: 60, placeholder: cfg.appName }), logo = h('input', { type: 'url', value: b.logo || '', placeholder: 'https://…/logo.png' }), color = h('input', { type: 'color', value: b.color || '#0b6b5d' }), price = h('input', { type: 'number', min: 0, step: 'any', value: a.price }), cur = h('input', { value: a.currency, maxLength: 3 }), key = h('input', { type: 'password', autocomplete: 'off', placeholder: a.stripe ? 'Saved. Enter a new one to replace it.' : 'rk_live_…' });
+  const put = (x) => act(async () => { await api('PUT', '/company', { brand: { name: name.value, logo: logo.value, color: color.value }, price: price.value, currency: cur.value, stripeKey: key.value, ...x }); me = await api('GET', '/me'); theme(); toast('Saved.'); draw(); });
+  return [h('h1', 'Company settings'), h('section.card', h('h2', 'Your brand'), h('div.grid2', field('App name', name), field('Logo address', logo), field('Colour', color))), h('section.card', h('h2', 'Sell migrations to your clients'), h('p.soft', 'Clients can check their data and run a test for free, then pay you to unlock the full import. The money goes straight to your Stripe account. Migrations you run yourself are never charged.'), h('div.grid2', field('Price per migration', price, 'Set 0 to make it free.'), field('Currency', cur), field('Stripe key', key, 'Use a restricted key with write access to Checkout Sessions.')), a.stripe && h('div', h('button.danger', { onclick: put({ removeStripe: true, price: 0 }) }, 'Remove Stripe key'))), h('div', h('button.primary', { onclick: put({}) }, 'Save'))];
 }
 boot().catch((e) => $app.replaceChildren(h('main.note', h('h1', 'The app could not open'), h('p', e.message))));

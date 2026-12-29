@@ -12,6 +12,9 @@ const messageOf = (b, status) => {
   return (Array.isArray(m) ? m.join('; ') : typeof m === 'string' ? m : `HTTP ${status}`).slice(0, 400);
 };
 
+/** The platform's own errors use its brand and its words for accounts. The app says "company" and "account" everywhere. */
+const plain = (m) => m.replace(/\b(go\s?)?high\s?level\b|\bGHL\b/gi, 'the CRM').replace(/\bsub[-\s]?account/gi, 'account').replace(/\bagencies\b/gi, 'companies').replace(/\ban agency\b/gi, 'a company').replace(/\bagency\b/gi, 'company');
+
 /**
  * JSON request with a timeout, 429 back-off, and retries only where repeating is safe.
  * `idempotent: false` marks creates: after a timeout or 5xx we cannot know whether the record was made,
@@ -38,7 +41,7 @@ export async function request(url, { method = 'GET', headers = {}, json, form, i
       await sleep(Math.min(after, 12) * 1000); continue;
     }
     if (res.status >= 500 && idempotent && attempt < retries) { await sleep(400 * 2 ** attempt); continue; }
-    throw new ApiError(`${label}: ${messageOf(body, res.status)}`, { status: res.status, body, unknown: res.status >= 500 && !idempotent });
+    throw new ApiError(`${label}: ${label === 'CRM' ? plain(messageOf(body, res.status)) : messageOf(body, res.status)}`, { status: res.status, body, unknown: res.status >= 500 && !idempotent });
   }
 }
 

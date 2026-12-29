@@ -26,7 +26,7 @@ Open http://localhost:3000/app. The demo simulates both CRMs, so no accounts are
 | Automations | Rebuilds simple steps as draft workflows and lists the rest |
 | Course builder | Turns an outline into draft modules and lessons |
 | Website mover | Turns a public page into clean code to paste in |
-| Agency | Name, logo, colour, price per migration, own Stripe key |
+| Company settings | Name, logo, colour, price per migration, own Stripe key |
 
 ## What moves
 

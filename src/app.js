@@ -35,7 +35,7 @@ app.get('/health', h(async (_q, s) => {
   s.status(ok ? 200 : 503).set('Cache-Control', 'no-store').json({ ok, demo: config.demo, database, missing: problems, recommended: config.demo ? [] : configAdvice() });
 }));
 // The public pages work without any settings. Everything else explains what is missing instead of crashing.
-app.use(['/api', '/oauth', '/webhooks'], (_q, s, n) => (problems.length ? s.status(503).json({ error: `This app is not set up yet. Missing: ${problems.join(', ')}.` }) : n()));
+app.use(['/api', '/oauth', '/webhooks'], (_q, s, n) => (problems.length ? s.status(503).json({ error: `This app is not set up yet. The /health page lists what is missing.` }) : n()));
 
 app.post('/webhooks/crm', express.raw({ type: '*/*', limit: '1mb' }), h(async (q, s) => {
   if (!(await verifyWebhook(q.body, q.get('x-ghl-signature'), q.get('x-ghl-signature-kid')))) return s.sendStatus(401);
@@ -92,10 +92,10 @@ const api = express.Router(); app.use('/api', api);
 api.get('/config', (_q, s) => s.json({ appName: config.appName, demo: config.demo, support: config.supportEmail, installUrl: config.ghl.installUrl && '/oauth/start' }));
 api.post('/session', h(async (q, s) => {
   let u;
-  if (config.demo) u = q.body.as === 'client' ? { companyId: 'demo_agency', type: 'account', role: 'admin', activeLocation: 'loc_sunset', userName: 'Client user' } : { companyId: 'demo_agency', type: 'agency', role: 'admin', userName: 'Dana Whitfield' };
+  if (config.demo) u = q.body.as === 'client' ? { companyId: 'demo_company', type: 'account', role: 'admin', activeLocation: 'loc_sunset', userName: 'Client user' } : { companyId: 'demo_company', type: 'agency', role: 'admin', userName: 'Dana Whitfield' };
   else try { u = decryptSso(String(q.body.payload || ''), config.ghl.sharedSecret); } catch { throw new UserError('Open this app from inside your CRM.', 401); }
   if (!u.companyId || (u.type !== 'agency' && !u.activeLocation)) throw new UserError('Open this app from inside an account.', 401);
-  s.json({ token: signSession({ c: u.companyId, l: u.activeLocation || null, agency: u.type === 'agency', admin: u.role === 'admin', name: u.userName || '' }) });
+  s.json({ token: signSession({ c: u.companyId, l: u.activeLocation || null, company: u.type === 'agency', admin: u.role === 'admin', name: u.userName || '' }) });
 }));
 
 api.use((q, _s, n) => {
@@ -104,17 +104,17 @@ api.use((q, _s, n) => {
   if (!q.user.admin && q.method !== 'GET') return n(new UserError('Only account admins can do this.', 403));
   n();
 });
-const agencyOf = async (c) => (await (await getStore()).get('agencies', c)) || { _id: c, brand: {}, price: 0, currency: 'usd' };
-const agencyOnly = (q, _s, n) => n(q.user.agency ? undefined : new UserError('Only the agency can do this.', 403));
+const companyOf = async (c) => (await (await getStore()).get('agencies', c)) || { _id: c, brand: {}, price: 0, currency: 'usd' };
+const companyOnly = (q, _s, n) => n(q.user.company ? undefined : new UserError('Only the company can do this.', 403));
 
 api.get('/me', h(async (q, s) => {
-  const a = await agencyOf(q.user.c);
-  s.json({ name: q.user.name, agency: q.user.agency, admin: q.user.admin, location: q.user.l, brand: a.brand, price: a.stripe ? a.price : 0, currency: a.currency, sources: catalog, targets: Object.fromEntries(Object.entries(TARGETS).map(([k, v]) => [k, v.map(([key, label]) => ({ key, label }))])) });
+  const a = await companyOf(q.user.c);
+  s.json({ name: q.user.name, company: q.user.company, admin: q.user.admin, location: q.user.l, brand: a.brand, price: a.stripe ? a.price : 0, currency: a.currency, sources: catalog, targets: Object.fromEntries(Object.entries(TARGETS).map(([k, v]) => [k, v.map(([key, label]) => ({ key, label }))])) });
 }));
-api.get('/locations', agencyOnly, h(async (q, s) => s.json(await listLocations(q.user.c))));
-api.get('/agency', agencyOnly, h(async (q, s) => { const a = await agencyOf(q.user.c); s.json({ brand: a.brand, price: a.price, currency: a.currency, stripe: !!a.stripe }); }));
-api.put('/agency', agencyOnly, h(async (q, s) => {
-  const a = await agencyOf(q.user.c), b = q.body, brand = b.brand || {};
+api.get('/locations', companyOnly, h(async (q, s) => s.json(await listLocations(q.user.c))));
+api.get('/company', companyOnly, h(async (q, s) => { const a = await companyOf(q.user.c); s.json({ brand: a.brand, price: a.price, currency: a.currency, stripe: !!a.stripe }); }));
+api.put('/company', companyOnly, h(async (q, s) => {
+  const a = await companyOf(q.user.c), b = q.body, brand = b.brand || {};
   if (brand.color && !/^#[0-9a-f]{6}$/i.test(brand.color)) throw new UserError('Use a colour like #1f4fd8.');
   if (brand.logo && !/^https:\/\/\S+$/.test(brand.logo)) throw new UserError('The logo must be an https:// address.');
   const price = Number(b.price || 0); if (!(price >= 0 && price <= 100000)) throw new UserError('Enter a valid price.');
@@ -133,21 +133,21 @@ const stripe = (key, method, p, form) => request('https://api.stripe.com/v1' + p
 
 const M = express.Router({ mergeParams: true });
 api.get('/migrations', h(async (q, s) => {
-  const f = { companyId: q.user.c, ...(!q.user.agency && { locationId: q.user.l }) };
+  const f = { companyId: q.user.c, ...(!q.user.company && { locationId: q.user.l }) };
   s.json((await (await getStore()).find('migrations', f, { sort: 'createdAt', desc: true, limit: 200 })).map((m) => ({ id: m._id, source: m.source, locationId: m.locationId, locationName: m.locationName, account: m.account, status: m.status, createdAt: m.createdAt, run: m.run && { mode: m.run.mode, steps: m.run.steps.map((x) => ({ read: x.read, total: x.total, done: x.done })) } })));
 }));
 api.post('/migrations', h(async (q, s) => {
   const { source } = q.body; if (!Object.hasOwn(catalog, source)) throw new UserError('Choose where you are moving from.');
-  const locationId = q.user.agency ? String(q.body.locationId || q.user.l || '') : q.user.l;
+  const locationId = q.user.company ? String(q.body.locationId || q.user.l || '') : q.user.l;
   let locationName = '';
-  if (q.user.agency) { const l = (await listLocations(q.user.c).catch((e) => { if (locationId === q.user.l) return []; throw e; })).find((x) => x.id === locationId); if (!l && locationId !== q.user.l) throw new UserError('Choose an account to move into.'); locationName = l?.name || ''; }
+  if (q.user.company) { const l = (await listLocations(q.user.c).catch((e) => { if (locationId === q.user.l) return []; throw e; })).find((x) => x.id === locationId); if (!l && locationId !== q.user.l) throw new UserError('Choose an account to move into.'); locationName = l?.name || ''; }
   if (!locationId) throw new UserError('Choose an account to move into.');
   const m = { _id: newId(), companyId: q.user.c, locationId, locationName, source, sourceName: catalog[source].name.replace(/ files.*/, ''), status: 'new', createdAt: new Date().toISOString(), paid: false, history: [], workflows: [] };
   await (await getStore()).put('migrations', m); s.json({ id: m._id });
 }));
 api.use('/migrations/:id', h(async (q, _s, n) => {
   const m = await (await getStore()).get('migrations', q.params.id);
-  if (!m || m.companyId !== q.user.c || (!q.user.agency && m.locationId !== q.user.l)) throw new UserError('Migration not found.', 404);
+  if (!m || m.companyId !== q.user.c || (!q.user.company && m.locationId !== q.user.l)) throw new UserError('Migration not found.', 404);
   q.mig = m; n();
 }), M);
 const idle = (q, _s, n) => n(ACTIVE.includes(q.mig.status) ? new UserError('Pause the current run first.', 409) : undefined);
@@ -220,7 +220,7 @@ M.put('/plan', idle, h(async (q, s) => {
 }));
 M.get('/check', (q, s) => s.json(q.mig.plan ? validatePlan(q.mig.plan, q.mig.schema, q.mig.target) : { problems: ['Connect the source first.'], warnings: [] }));
 
-async function owes(q) { if (q.user.agency || q.mig.paid) return false; const a = await agencyOf(q.user.c); return !!(a.stripe && a.price > 0); }
+async function owes(q) { if (q.user.company || q.mig.paid) return false; const a = await companyOf(q.user.c); return !!(a.stripe && a.price > 0); }
 M.post('/run', h(async (q, s) => {
   const { mode } = q.body; if (!['scan', 'test', 'full', 'sync', 'retry', 'rollback'].includes(mode)) throw new UserError('Unknown action.');
   if (!q.mig.schema) throw new UserError('Connect the source first.');
@@ -260,7 +260,7 @@ M.post('/errors/recheck', idle, h(async (q, s) => {
 M.get('/report', h(async (q, s) => s.json(q.mig.plan ? await report(await getStore(), q.mig, await ghlFor(q.mig.companyId, q.mig.locationId)) : { rows: [], stages: [], checks: [] })));
 
 M.post('/checkout', h(async (q, s) => {
-  const a = await agencyOf(q.user.c); if (!(await owes(q))) throw new UserError('Nothing to pay.');
+  const a = await companyOf(q.user.c); if (!(await owes(q))) throw new UserError('Nothing to pay.');
   if (config.demo) { await (await getStore()).patch('migrations', q.mig._id, { paid: true }); return s.json({ paid: true }); }
   const zero = ['jpy', 'krw', 'vnd', 'clp', 'xaf', 'xof', 'pyg', 'ugx', 'rwf', 'bif', 'djf', 'gnf', 'kmf', 'mga', 'vuv', 'xpf'].includes(a.currency);
   const c = await stripe(decrypt(a.stripe), 'POST', '/checkout/sessions', { mode: 'payment', success_url: `${config.appUrl}/paid`, cancel_url: `${config.appUrl}/paid?cancelled=1`, client_reference_id: q.mig._id, 'metadata[migration]': q.mig._id, 'line_items[0][quantity]': 1, 'line_items[0][price_data][currency]': a.currency, 'line_items[0][price_data][unit_amount]': Math.round(a.price * (zero ? 1 : 100)), 'line_items[0][price_data][product_data][name]': `${q.mig.sourceName} migration` });
@@ -268,7 +268,7 @@ M.post('/checkout', h(async (q, s) => {
 }));
 M.post('/checkout/verify', h(async (q, s) => {
   if (q.mig.paid || !q.mig.checkout) return s.json({ paid: !!q.mig.paid });
-  const a = await agencyOf(q.user.c); if (!a.stripe) return s.json({ paid: false });
+  const a = await companyOf(q.user.c); if (!a.stripe) return s.json({ paid: false });
   const c = await stripe(decrypt(a.stripe), 'GET', `/checkout/sessions/${encodeURIComponent(q.mig.checkout)}`), paid = c.payment_status === 'paid' && c.client_reference_id === q.mig._id;
   if (paid) await (await getStore()).patch('migrations', q.mig._id, { paid: true }); s.json({ paid });
 }));
@@ -286,7 +286,7 @@ M.post('/automations', h(async (q, s) => {
   await (await getStore()).patch('migrations', q.mig._id, { workflows: [...(q.mig.workflows || []), w] }); s.json(w);
 }));
 
-const place = async (q) => { const l = q.user.agency ? String(q.body.locationId || q.user.l || '') : q.user.l; if (!l) throw new UserError('Choose an account.'); if (q.user.agency && l !== q.user.l && !(await listLocations(q.user.c)).some((x) => x.id === l)) throw new UserError('Choose an account.'); return l; };
+const place = async (q) => { const l = q.user.company ? String(q.body.locationId || q.user.l || '') : q.user.l; if (!l) throw new UserError('Choose an account.'); if (q.user.company && l !== q.user.l && !(await listLocations(q.user.c)).some((x) => x.id === l)) throw new UserError('Choose an account.'); return l; };
 api.post('/tools/course', h(async (q, s) => {
   const title = String(q.body.title || '').trim().slice(0, 150), modules = parseOutline(String(q.body.outline || '').slice(0, 500000));
   if (q.body.preview) return s.json({ modules: modules.map((m) => ({ title: m.title, lessons: m.lessons.map((l) => ({ title: l.title, link: l.link })) })) });

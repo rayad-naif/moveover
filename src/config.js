@@ -8,8 +8,6 @@ export const config = {
   // On Vercel the production address is known, so APP_URL is only needed for a custom domain.
   appUrl: (env.APP_URL || (env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${env.VERCEL_PROJECT_PRODUCTION_URL}` : `http://localhost:${env.PORT || 3000}`)).trim().replace(/\/+$/, ''),
   supportEmail: env.SUPPORT_EMAIL || '',
-  // Shown on the public pages. Use "your CRM" for a white-label listing, which may not name the platform.
-  crmName: env.CRM_NAME || 'HighLevel',
   legalName: env.LEGAL_NAME || '',
   legalCountry: env.LEGAL_COUNTRY || '',
   mongoUri: env.MONGODB_URI || '',

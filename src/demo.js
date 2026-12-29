@@ -33,7 +33,7 @@ export const demoSchema = () => ({
     { key: 'custom', label: 'Properties', role: 'custom', count: 38, fields: [{ key: 'title', label: 'Title', type: 'text', custom: true }, { key: 'beds', label: 'Bedrooms', type: 'number', custom: true }, { key: 'price', label: 'Asking Price', type: 'number', custom: true }, { key: 'listed', label: 'Listed On', type: 'date', custom: true }] },
     { key: 'notes', label: 'Notes', role: 'notes', count: 260, fields: [] }, { key: 'tasks', label: 'Tasks', role: 'tasks', count: 90, fields: [] },
   ],
-  owners: [{ id: 'o1', name: 'Dana Whitfield', email: 'dana@agency.example' }, { id: 'o2', name: 'Marcus Reyes', email: 'marcus@agency.example' }, { id: 'o3', name: 'Former Employee', email: 'left@agency.example' }],
+  owners: [{ id: 'o1', name: 'Dana Whitfield', email: 'dana@company.example' }, { id: 'o2', name: 'Marcus Reyes', email: 'marcus@company.example' }, { id: 'o3', name: 'Former Employee', email: 'left@company.example' }],
   pipelines: [{ id: 'p1', name: 'Sales Pipeline', stages: STAGES.map(([id, name, status]) => ({ id, name, status })) }],
   automations: [{ id: 'f1', name: 'New lead follow-up', active: true, steps: [{ type: 'manual', text: 'Set the trigger to match the enrolment rules' }, { type: 'sms', text: 'Hi {{contact.first_name}}, thanks for your enquiry!' }, { type: 'wait', value: 2, unit: 'days' }, { type: 'tag', tags: ['followed-up'] }, { type: 'manual', text: 'Send marketing email "Welcome"' }] }, { id: 'f2', name: 'Lost deal win-back', active: false, steps: [{ type: 'wait', value: 30, unit: 'days' }, { type: 'manual', text: 'Create task: call again' }] }],
   notes: ['Demo data. No real account is connected.'],
@@ -74,7 +74,7 @@ export function demoTransport(loc) {
       const f = { ...b, id: id('cf') }; (['contact', 'opportunity'].includes(b.objectKey) ? w.fields : w.objectFields).push(f); return f;
     }
     if (s[0] === 'notes') { if (method === 'DELETE') { need(w.notes, s[1]); w.notes.delete(s[1]); return {}; } const c = need(w.contacts, b.relations?.find((r) => r.objectKey === 'contact')?.recordId); const x = { ...b, id: id('notes'), contactId: c.id }; w.notes.set(x.id, x); return x; }
-    if (s[0] === 'users') return { users: [{ id: 'u1', name: 'Dana Whitfield', email: 'dana@agency.example' }, { id: 'u2', name: 'Marcus Reyes', email: 'marcus@agency.example' }] };
+    if (s[0] === 'users') return { users: [{ id: 'u1', name: 'Dana Whitfield', email: 'dana@company.example' }, { id: 'u2', name: 'Marcus Reyes', email: 'marcus@company.example' }] };
     if (path === '/opportunities/pipelines') { if (method === 'GET') return { pipelines: w.pipelines }; if (w.pipelines.some((p) => p.name.toLowerCase() === b.name.toLowerCase())) fail(400, 'Pipeline name exists'); const p = { id: id('pipe'), name: b.name, stages: b.stages.map((x) => ({ ...x, id: id('stage') })) }; w.pipelines.push(p); return { pipeline: p }; }
     if (path === '/opportunities/search') return { opportunities: [], meta: { total: [...w.opportunities.values()].filter((o) => o.pipelineId === query.pipelineId).length } };
     if (at === 'POST opportunities') { if (!w.settings.allowDuplicateOpportunity && b.contactId && [...w.opportunities.values()].some((o) => o.contactId === b.contactId && o.pipelineId === b.pipelineId)) fail(400, 'Can not create duplicate opportunity for the contact.'); const o = { ...b, id: id('opp') }; w.opportunities.set(o.id, o); return { opportunity: o }; }

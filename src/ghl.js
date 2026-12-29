@@ -63,7 +63,7 @@ async function locationToken(companyId, locationId) {
 export async function listLocations(companyId) {
   if (config.demo) return (await import('./demo.js')).demoLocations();
   const token = await installToken(`co:${companyId}`);
-  if (!token) throw new UserError('Install the app at agency level to see all accounts.', 409);
+  if (!token) throw new UserError('Install the app for the whole company to see all accounts.', 409);
   // Only accounts where the app is installed: the others would refuse a token.
   const out = [];
   for (let pageToken = ''; ;) {
