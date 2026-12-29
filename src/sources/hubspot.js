@@ -1,25 +1,26 @@
 import { request, UserError, pool } from '../http.js';
 
+const V = '2026-09'; // HubSpot's dated API version. Workflows are the exception: they are still served from /automation/v4.
 const call = (c, path, o = {}) => request('https://api.hubapi.com' + path, { ...o, idempotent: true, label: 'HubSpot', headers: { Authorization: `Bearer ${c.token}` } });
 const optional = (p, what, notes) => p.catch((e) => { notes.push(`${what} could not be read: ${e.message}`); return null; });
 const TYPES = { number: 'number', date: 'date', datetime: 'date', bool: 'boolean', enumeration: 'select', phone_number: 'phone' };
 const STD = [['contacts', 'Contacts', 'contacts'], ['companies', 'Companies', 'companies'], ['deals', 'Deals', 'deals'], ['notes', 'Notes', 'notes'], ['tasks', 'Tasks', 'tasks']];
 
 export async function connect(c) {
-  if (!c.token) throw new UserError('Paste your HubSpot token.');
-  await call(c, '/crm/v3/objects/contacts?limit=1');
-  const a = await call(c, '/account-info/v3/details').catch(() => null);
+  if (!c.token) throw new UserError('Paste your HubSpot service key.');
+  await call(c, `/crm/objects/${V}/contacts?limit=1`);
+  const a = await call(c, `/account-info/${V}/details`).catch(() => null);
   return { account: a?.portalId ? `HubSpot portal ${a.portalId}` : 'HubSpot' };
 }
 
-const countOf = async (c, o) => (await call(c, `/crm/v3/objects/${o}/search`, { method: 'POST', json: { limit: 1, filterGroups: [] } })).total;
+const countOf = async (c, o) => (await call(c, `/crm/objects/${V}/${o}/search`, { method: 'POST', json: { limit: 1, after: '0', filterGroups: [], properties: [], sorts: [] } })).total;
 
 export async function discover(c) {
   const notes = [];
-  const schemas = await optional(call(c, '/crm/v3/schemas'), 'Custom objects', notes);
+  const schemas = await optional(call(c, `/crm-object-schemas/${V}/schemas`), 'Custom objects', notes);
   const defs = [...STD, ...(schemas?.results || []).filter((s) => !s.archived).map((s) => [s.objectTypeId, s.labels?.plural || s.name, 'custom'])];
   const objects = (await pool(defs, 3, async ([key, label, role]) => {
-    const props = await optional(call(c, `/crm/v3/properties/${key}`), label, notes);
+    const props = await optional(call(c, `/crm/properties/${V}/${key}`), label, notes);
     if (!props) return null;
     return {
       key, label, role, count: await countOf(c, key).catch(() => null),
@@ -32,12 +33,12 @@ export async function discover(c) {
   })).filter(Boolean);
   const owners = []; let after = '';
   do {
-    const r = await optional(call(c, `/crm/v3/owners?limit=100${after ? `&after=${after}` : ''}`), 'Owners', notes);
+    const r = await optional(call(c, `/crm/owners/${V}?limit=100${after ? `&after=${after}` : ''}`), 'Owners', notes);
     if (!r) break;
     owners.push(...r.results.map((o) => ({ id: String(o.id), name: [o.firstName, o.lastName].filter(Boolean).join(' ') || o.email, email: o.email })));
     after = r.paging?.next?.after;
   } while (after);
-  const pipes = await optional(call(c, '/crm/v3/pipelines/deals'), 'Pipelines', notes);
+  const pipes = await optional(call(c, `/crm/pipelines/${V}/deals`), 'Pipelines', notes);
   const pipelines = (pipes?.results || []).map((p) => ({ id: p.id, name: p.label, stages: p.stages.sort((a, b) => a.displayOrder - b.displayOrder).map((s) => {
     const closed = String(s.metadata?.isClosed) === 'true';
     return { id: s.id, name: s.label, status: closed ? (Number(s.metadata?.probability) > 0 ? 'won' : 'lost') : 'open' };
@@ -79,11 +80,11 @@ export async function page(c, object, { cursor, fields = [], limit = 50, since }
   const q = new URLSearchParams({ limit, archived: 'false', properties: 'hs_object_id' });
   if (assoc.length) q.set('associations', assoc.join(','));
   if (cursor) q.set('after', cursor);
-  const list = await call(c, `/crm/v3/objects/${object.key}?${q}`);
+  const list = await call(c, `/crm/objects/${V}/${object.key}?${q}`);
   // Properties go in a POST body, because a long property list does not fit in a URL.
   const wanted = list.results.filter((r) => !since || !r.updatedAt || r.updatedAt > since);
   const properties = [...new Set([...fields, 'hubspot_owner_id', ...(NEED[object.key] || [])])];
-  const full = wanted.length ? await call(c, `/crm/v3/objects/${object.key}/batch/read`, { method: 'POST', json: { properties, inputs: wanted.map((r) => ({ id: r.id })) } }) : { results: [] };
+  const full = wanted.length ? await call(c, `/crm/objects/${V}/${object.key}/batch/read`, { method: 'POST', json: { properties, propertiesWithHistory: [], inputs: wanted.map((r) => ({ id: r.id })) } }) : { results: [] };
   const byId = new Map(full.results.map((r) => [r.id, r]));
   const ids = (r, k) => [...new Set((r.associations?.[k]?.results || []).map((a) => String(a.id)))];
   const records = wanted.filter((r) => byId.has(r.id)).map((r) => {

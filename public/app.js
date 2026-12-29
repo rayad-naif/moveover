@@ -31,7 +31,7 @@ async function boot() {
   cfg = await api('GET', '/config');
   if (cfg.demo) token = (await api('POST', '/session', { as: new URLSearchParams(location.search).get('as') || 'agency' })).token;
   else {
-    if (window.parent === window) return $app.replaceChildren(h('main.note', h('h1', cfg.appName), h('p', 'Open this app from the left menu inside your CRM.'), cfg.installUrl && h('p', h('a', { href: cfg.installUrl }, 'Install it'))));
+    if (window.parent === window) return $app.replaceChildren(h('main.note', h('h1', cfg.appName), h('p', 'Open this app from the left menu inside your CRM.'), h('p', cfg.installUrl && h('a', { href: cfg.installUrl }, 'Install it'), ' ', h('a', { href: '/docs' }, 'Read the guide'))));
     const payload = await new Promise((ok, no) => {
       const t = setTimeout(() => no(new Error('Your CRM did not answer. Reload the page.')), 10000);
       addEventListener('message', ({ data }) => { if (data?.message === 'REQUEST_USER_DATA_RESPONSE') { clearTimeout(t); ok(data.payload); } });

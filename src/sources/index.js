@@ -15,10 +15,10 @@ import { UserError } from '../http.js';
  * A record is { id, fields, updatedAt, createdAt, owner, contacts:[id], companies:[id], deals:[id], pipeline, stage, status }.
  */
 export const catalog = {
-  hubspot: { name: 'HubSpot', kind: 'api', fields: [{ key: 'token', label: 'Private app access token', secret: true, hint: 'HubSpot: Settings, Integrations, Private Apps. Give it read access to contacts, companies, deals, owners, custom objects, notes, tasks and automation.' }] },
+  hubspot: { name: 'HubSpot', kind: 'api', fields: [{ key: 'token', label: 'Service key', secret: true, hint: 'HubSpot: Development, Keys, Service keys, Create service key. Give it read access to contacts, companies, deals, owners, custom objects and automation. A private app token you already have also works.' }] },
   salesforce: { name: 'Salesforce', kind: 'api', fields: [
     { key: 'domain', label: 'My Domain URL', hint: 'Looks like https://yourcompany.my.salesforce.com' },
-    { key: 'clientId', label: 'Consumer key', secret: true }, { key: 'clientSecret', label: 'Consumer secret', secret: true, hint: 'Create an External Client App (or Connected App) with the Client Credentials flow enabled, a run-as user, and the "api" scope.' }] },
+    { key: 'clientId', label: 'Consumer key', secret: true }, { key: 'clientSecret', label: 'Consumer secret', secret: true, hint: 'In Setup, create an External Client App with the Client Credentials flow on, a Run As user who can see every record, and the "api" scope.' }] },
   pipedrive: { name: 'Pipedrive', kind: 'api', fields: [{ key: 'token', label: 'API token', secret: true, hint: 'Pipedrive: Personal preferences, API. Use an admin user so every record is visible.' }] },
   monday: { name: 'monday.com', kind: 'api', fields: [{ key: 'token', label: 'Personal API token', secret: true, hint: 'monday: your avatar, Developers, My access tokens.' }] },
   skool: { name: 'Skool', kind: 'files', fields: [], hint: 'Skool has no public API. As a group admin, open Members and use Export CSV, then upload that file here. Rebuild your classroom with the Course builder.' },

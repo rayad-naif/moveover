@@ -47,7 +47,7 @@ export const demoLocations = () => [{ id: 'loc_sunset', name: 'Sunset Home Servi
 const worlds = new Map();
 /** A stand-in for the CRM API that enforces the same rules the real one documents. */
 export function demoWorld(loc) {
-  if (!worlds.has(loc)) worlds.set(loc, { seq: 0, calls: [], contacts: new Map(), companies: new Map([['b_old', { id: 'b_old', name: 'Harbor Legal' }]]), opportunities: new Map(), notes: new Map(), tasks: new Map(), records: new Map(), relations: [], objects: [], objectFields: [], fields: [{ id: 'cf_budget', name: 'Annual Budget', dataType: 'NUMERICAL', model: 'contact' }], pipelines: [], workflows: [], courses: [], links: [], settings: { allowDuplicateContact: false, allowDuplicateOpportunity: true } });
+  if (!worlds.has(loc)) worlds.set(loc, { seq: 0, calls: [], contacts: new Map(), companies: new Map([['b_old', { id: 'b_old', name: 'Harbor Legal' }]]), opportunities: new Map(), notes: new Map(), tasks: new Map(), records: new Map(), relations: [], objects: [], objectFields: [], folders: [], fields: [{ id: 'cf_budget', name: 'Annual Budget', dataType: 'NUMERICAL', objectKey: 'contact', fieldKey: 'contact.annual_budget' }], pipelines: [], workflows: [], courses: [], links: [], settings: { allowDuplicateContact: false, allowDuplicateOpportunity: true } });
   return worlds.get(loc);
 }
 export const resetWorld = (loc) => worlds.delete(loc);
@@ -57,17 +57,23 @@ export function demoTransport(loc) {
   const need = (m, k) => m.get(k) || fail(404, 'Not found');
   const match = (c) => [...w.contacts.values()].find((x) => (c.email && x.email === c.email) || (c.phone && x.phone === c.phone));
   const put = (c, b) => Object.assign(c, b, { customFields: [...(c.customFields || []).filter((x) => !(b.customFields || []).some((y) => y.id === x.id)), ...(b.customFields || [])] });
-  const checkContact = (b) => { if (b.email && !/^\S+@\S+\.\S+$/.test(b.email)) fail(422, 'email must be an email'); for (const f of b.customFields || []) if (!w.fields.some((x) => x.id === f.id)) fail(422, 'unknown custom field'); };
+  const checkContact = (b) => { if (b.email && !/^\S+@\S+\.\S+$/.test(b.email)) fail(422, 'email must be an email'); for (const f of b.customFields || []) if (!w.fields.some((x) => x.id === f.id)) fail(422, 'unknown custom field'); else { const o = w.fields.find((x) => x.id === f.id).options; if (o && [f.fieldValue].flat().some((v) => !o.some((y) => y.label === v))) fail(422, 'invalid custom field value'); } };
   return async (method, path, { query = {}, json: b = {} } = {}) => {
     w.calls.push(`${method} ${path}`); w.intercept?.(method, path, b);
     if (!process.env.DEMO_FAST) await new Promise((r) => setTimeout(r, 25));
     const s = path.split('/').filter(Boolean), at = `${method} ${s[0]}`;
     if (path === `/locations/${loc}`) return { location: { id: loc, name: demoLocations().find((l) => l.id === loc)?.name || loc, country: 'US', settings: w.settings } };
-    if (s[2] === 'customFields') {
-      if (method === 'GET') return { customFields: w.fields };
-      if (method === 'DELETE') { w.fields = w.fields.filter((f) => f.id !== s[3]); return {}; }
-      const f = { id: id('cf'), name: b.name, dataType: b.dataType, model: b.model, ...(b.options && { picklistOptions: b.options }) }; w.fields.push(f); return { customField: f };
+    // v4 takes the account from the token and refuses a locationId on these endpoints.
+    if (['contacts', 'opportunities', 'custom-fields', 'notes'].includes(s[0]) && ('locationId' in query || 'locationId' in b)) fail(422, 'locationId is not accepted in v4');
+    if (s[0] === 'custom-fields') {
+      if (method === 'GET') return { customFields: w.fields.filter((f) => f.objectKey === query.objectKey), total: w.fields.length };
+      if (method === 'DELETE') { w.fields = w.fields.filter((f) => f.id !== s[1]); return {}; }
+      if (b.documentType === 'FOLDER') { let f = w.folders.find((x) => x.objectKey === b.objectKey && x.name === b.name); if (!f) w.folders.push(f = { id: id('folder'), objectKey: b.objectKey, name: b.name }); return f; }
+      if (!w.folders.some((f) => f.id === b.parentId && f.objectKey === b.objectKey)) fail(422, 'parentId is not a folder of this object');
+      if (!b.fieldKey || ['contact.source', 'contact.type'].includes(b.fieldKey) || [...w.fields, ...w.objectFields].some((f) => f.fieldKey === b.fieldKey)) fail(409, 'A field with this key already exists');
+      const f = { ...b, id: id('cf') }; (['contact', 'opportunity'].includes(b.objectKey) ? w.fields : w.objectFields).push(f); return f;
     }
+    if (s[0] === 'notes') { if (method === 'DELETE') { need(w.notes, s[1]); w.notes.delete(s[1]); return {}; } const c = need(w.contacts, b.relations?.find((r) => r.objectKey === 'contact')?.recordId); const x = { ...b, id: id('notes'), contactId: c.id }; w.notes.set(x.id, x); return x; }
     if (s[0] === 'users') return { users: [{ id: 'u1', name: 'Dana Whitfield', email: 'dana@agency.example' }, { id: 'u2', name: 'Marcus Reyes', email: 'marcus@agency.example' }] };
     if (path === '/opportunities/pipelines') { if (method === 'GET') return { pipelines: w.pipelines }; if (w.pipelines.some((p) => p.name.toLowerCase() === b.name.toLowerCase())) fail(400, 'Pipeline name exists'); const p = { id: id('pipe'), name: b.name, stages: b.stages.map((x) => ({ ...x, id: id('stage') })) }; w.pipelines.push(p); return { pipeline: p }; }
     if (path === '/opportunities/search') return { opportunities: [], meta: { total: [...w.opportunities.values()].filter((o) => o.pipelineId === query.pipelineId).length } };
@@ -80,20 +86,18 @@ export function demoTransport(loc) {
     if (path === '/contacts/upsert' || (at === 'POST contacts' && s.length === 1)) {
       checkContact(b); const hit = match(b);
       if (hit && path === '/contacts/upsert') { put(hit, b); return { new: false, contact: hit }; }
-      if (hit) fail(400, 'This location does not allow duplicated contacts.', { meta: { contactId: hit.id } });
+      if (hit) fail(400, 'This location does not allow duplicated contacts.', { error: { message: 'This location does not allow duplicated contacts.', details: { contactId: hit.id } } });
       const c = put({ id: id('con'), tags: [] }, b); w.contacts.set(c.id, c); return { new: true, contact: c };
     }
     if (s[0] === 'contacts') {
       const c = need(w.contacts, s[1]);
       if (s[2] === 'tags') { c.tags = [...new Set([...c.tags, ...b.tags])]; return { tags: c.tags }; }
-      if (s[2] === 'notes' || s[2] === 'tasks') { const m = w[s[2]]; if (method === 'DELETE') { m.delete(s[3]); return {}; } const x = { ...b, id: id(s[2]), contactId: c.id }; m.set(x.id, x); return { [s[2].slice(0, -1)]: x }; }
-      if (method === 'PUT') { checkContact(b); return { contact: put(c, b) }; }
+      if (s[2] === 'tasks') { const m = w[s[2]]; if (method === 'DELETE') { m.delete(s[3]); return {}; } const x = { ...b, id: id(s[2]), contactId: c.id }; m.set(x.id, x); return { [s[2].slice(0, -1)]: x }; }
+      if (method === 'PATCH') { checkContact(b); return { contact: put(c, b) }; }
       w.contacts.delete(s[1]); for (const k of ['notes', 'tasks']) for (const [i, x] of w[k]) if (x.contactId === s[1]) w[k].delete(i); return {};
     }
     if (path === '/objects/') { if (method === 'GET') return { objects: w.objects }; const o = { id: id('obj'), key: b.key, labels: b.labels }; w.objects.push(o); return { object: o }; }
     if (s[0] === 'objects') { if (method === 'POST') { const r = { id: id('rec'), key: decodeURIComponent(s[1]), properties: b.properties }; w.records.set(r.id, r); return { record: r }; } const r = need(w.records, s[3]); if (method === 'PUT') { Object.assign(r.properties, b.properties); return { record: r }; } w.records.delete(s[3]); return {}; }
-    if (path === '/custom-fields/folder') return { id: id('folder') };
-    if (path === '/custom-fields/') { const f = { ...b, id: id('of') }; w.objectFields.push(f); return { field: f }; }
     if (path === '/associations/') return { id: id('assoc') };
     if (path === '/associations/relations') { w.relations.push(b); return { id: id('rel') }; }
     if (path === '/workflows/') { const x = { workflowId: id('wf'), status: 'draft', definition: b, warnings: [] }; w.workflows.push(x); return x; }

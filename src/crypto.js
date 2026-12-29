@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { config } from './config.js';
+import { request } from './http.js';
 
 const key = () => Buffer.from(config.encryptionKey, 'hex');
 
@@ -46,9 +47,25 @@ export function decryptSso(payload, secret) {
   return JSON.parse(Buffer.concat([d.update(raw.subarray(16)), d.final()]).toString('utf8'));
 }
 
-const GHL_ED25519 = '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAi2HR1srL4o18O8BRa7gVJY7G7bupbN3H9AwJrHCDiOg=\n-----END PUBLIC KEY-----';
-export function verifyWebhook(rawBody, signature) {
-  try { return !!signature && crypto.verify(null, rawBody, GHL_ED25519, Buffer.from(signature, 'base64')); } catch { return false; }
+// The key in use since 21 December 2026. New keys are fetched by the ID that comes with each webhook.
+const CURRENT_KEY = '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAzhX2Zu2n99HuGVhwjXS13e9gkypdaI/p6YN8XLpFLOY=\n-----END PUBLIC KEY-----';
+const webhookKeys = new Map();
+async function webhookKey(kid) {
+  if (!kid) return CURRENT_KEY;
+  if (!/^[A-Za-z0-9_-]{16}$/.test(kid)) return null;
+  if (webhookKeys.has(kid)) return webhookKeys.get(kid);
+  try {
+    const r = await request(`${config.ghl.api}/marketplace/webhook/verification-key/${kid}`, { headers: { Version: 'v4' }, timeout: 8000, retries: 1, label: 'CRM' });
+    if (r.algorithm !== 'Ed25519' || !r.publicKey) return null;
+    if (webhookKeys.size > 50) webhookKeys.clear();
+    webhookKeys.set(kid, r.publicKey); return r.publicKey;
+  } catch (e) { if (e.status === 404) return null; throw e; }
+}
+/** True only for a body the CRM signed. Throws when the key cannot be fetched, so the CRM sends the webhook again later. */
+export async function verifyWebhook(rawBody, signature, kid) {
+  if (!signature || signature === 'N/A' || !Buffer.isBuffer(rawBody)) return false;
+  const key = await webhookKey(kid);
+  try { return !!key && crypto.verify(null, rawBody, key, Buffer.from(signature, 'base64')); } catch { return false; }
 }
 export const hash = (v) => crypto.createHash('sha1').update(typeof v === 'string' ? v : JSON.stringify(v)).digest('base64url').slice(0, 16);
 export const newId = () => crypto.randomBytes(12).toString('hex');

@@ -54,6 +54,7 @@ class MongoStore {
     await Promise.all([
       db.collection('migrations').createIndex({ companyId: 1, locationId: 1 }),
       db.collection('migrations').createIndex({ status: 1 }),
+      db.collection('events').createIndex({ at: 1 }, { expireAfterSeconds: 60 * 86400 }),
       db.collection('idmap').createIndex({ migrationId: 1, object: 1, result: 1 }),
       db.collection('errors').createIndex({ migrationId: 1, state: 1 }),
       db.collection('uploads').createIndex({ migrationId: 1, object: 1, n: 1 }),

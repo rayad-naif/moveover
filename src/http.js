@@ -5,7 +5,10 @@ export class UserError extends Error { constructor(message, status = 400) { supe
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const messageOf = (b, status) => {
-  const m = b?.message ?? b?.error_description ?? b?.error ?? b?.errors?.[0]?.message ?? b?.[0]?.message;
+  // The CRM's v4 errors look like { error: { code, message, details: { messages, errors } } }.
+  const v4 = b?.error && typeof b.error === 'object' ? b.error : null, d = v4?.details;
+  const m = v4 ? [v4.message, ...(d?.messages || []), ...(Array.isArray(d?.errors) ? d.errors.map((x) => x?.message || x) : [])].filter((x, i, a) => typeof x === 'string' && a.indexOf(x) === i)
+    : b?.message ?? b?.error_description ?? b?.error ?? b?.errors?.[0]?.message ?? b?.[0]?.message;
   return (Array.isArray(m) ? m.join('; ') : typeof m === 'string' ? m : `HTTP ${status}`).slice(0, 400);
 };
 

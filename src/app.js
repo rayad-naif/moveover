@@ -1,7 +1,7 @@
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { config, assertConfig } from './config.js';
+import { config, configAdvice, configProblems } from './config.js';
 import { decryptSso, encrypt, decrypt, newId, readSession, safeEqual, signSession, verifyWebhook } from './crypto.js';
 import { getStore } from './store.js';
 import { ApiError, request, UserError } from './http.js';
@@ -15,8 +15,10 @@ import { parseRecipe, recipeText, toWorkflow } from './tools/recipes.js';
 import { buildCourse, parseOutline } from './tools/courses.js';
 import { fetchPage, rebuild } from './tools/site.js';
 import { runDue } from './cron.js';
+import { pages } from './pages/index.js';
 
-assertConfig();
+const problems = configProblems();
+if (problems.length) console.error('Missing or invalid settings: ' + problems.join(', '));
 const pub = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 export const app = express();
 app.disable('x-powered-by'); app.set('trust proxy', 1);
@@ -27,25 +29,59 @@ app.use((_q, res, next) => {
 });
 const h = (fn) => (q, s, n) => Promise.resolve(fn(q, s, n)).catch(n);
 
+app.use(pages);
+app.get('/health', h(async (_q, s) => {
+  const database = problems.length ? 'not checked' : await getStore().then((x) => x.count('installs', { _id: '-' })).then(() => 'ok', () => 'cannot connect'), ok = !problems.length && database === 'ok';
+  s.status(ok ? 200 : 503).set('Cache-Control', 'no-store').json({ ok, demo: config.demo, database, missing: problems, recommended: config.demo ? [] : configAdvice() });
+}));
+// The public pages work without any settings. Everything else explains what is missing instead of crashing.
+app.use(['/api', '/oauth', '/webhooks'], (_q, s, n) => (problems.length ? s.status(503).json({ error: `This app is not set up yet. Missing: ${problems.join(', ')}.` }) : n()));
+
 app.post('/webhooks/crm', express.raw({ type: '*/*', limit: '1mb' }), h(async (q, s) => {
-  if (!verifyWebhook(q.body, q.get('x-ghl-signature'))) return s.sendStatus(401);
+  if (!(await verifyWebhook(q.body, q.get('x-ghl-signature'), q.get('x-ghl-signature-kid')))) return s.sendStatus(401);
   const e = JSON.parse(q.body.toString()), store = await getStore();
+  // Every app's webhooks are signed with the same key, so a valid signature alone does not make it ours.
+  if (e.appId !== config.ghl.appId) return s.sendStatus(200);
   if (e.type === 'UNINSTALL' && (e.companyId || e.locationId)) {
+    const seen = e.webhookId ? `hook:${e.webhookId}` : null; if (seen && (await store.get('events', seen))) return s.sendStatus(200);
+    // A late or repeated message must not wipe an account that has installed the app again since.
+    const inst = await store.get('installs', e.locationId ? `loc:${e.locationId}` : `co:${e.companyId}`), sent = Date.parse(e.timestamp || '');
+    if (inst?.installedAt && sent < inst.installedAt) return s.sendStatus(200);
     const byLoc = !!e.locationId, f = byLoc ? { locationId: e.locationId } : { companyId: e.companyId };
     for (const m of await store.find('migrations', f)) await wipe(store, m._id);
     await store.delete('installs', byLoc ? `loc:${e.locationId}` : `co:${e.companyId}`);
     if (!byLoc) { await store.deleteMany('installs', f); await store.delete('agencies', e.companyId); }
+    if (seen) await store.put('events', { _id: seen, at: new Date() });
   }
   s.sendStatus(200);
 }));
 async function wipe(store, id) { for (const c of ['idmap', 'errors', 'uploads', 'scratch']) await store.deleteMany(c, { migrationId: id }); await store.delete('migrations', id); }
 
 app.use(express.json({ limit: '4mb' }));
-app.get('/health', (_q, s) => s.json({ ok: true }));
+// ---- install (OAuth 2.0, authorization code) ----
+const COOKIE = 'mo_state', secure = config.appUrl.startsWith('https:') ? '; Secure' : '';
+app.get('/oauth/start', (_q, s) => {
+  s.set('Cache-Control', 'no-store');
+  let u; try { u = new URL(config.ghl.installUrl); } catch { return s.redirect('/installed?error=link'); }
+  const state = newId() + newId(); u.searchParams.set('state', state);
+  s.set('Set-Cookie', `${COOKIE}=${signSession({ state }, 1 / 6)}; Path=/oauth; HttpOnly; SameSite=Lax; Max-Age=600${secure}`).redirect(u.href);
+});
 app.get('/oauth/callback', h(async (q, s) => {
-  if (!q.query.code) throw new UserError('The CRM did not send an install code.');
-  await saveInstall(await oauthToken({ grant_type: 'authorization_code', code: String(q.query.code), redirect_uri: `${config.appUrl}/oauth/callback` }));
-  s.redirect('/installed.html');
+  s.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'Set-Cookie': `${COOKIE}=; Path=/oauth; HttpOnly; SameSite=Lax; Max-Age=0${secure}` });
+  const fail = (why) => s.redirect(`/installed?error=${why}`);
+  if (q.query.error) return fail(q.query.error === 'access_denied' ? 'denied' : 'failed');
+  // Installs that start on our site carry a state we can check. Installs that start in the marketplace never do. Those are
+  // safe to accept: the code decides which agency is saved, and this step signs nobody in.
+  if (q.query.state) {
+    const raw = (q.get('cookie') || '').split(/;\s*/).find((c) => c.startsWith(`${COOKIE}=`))?.slice(COOKIE.length + 1), saved = readSession(raw)?.state;
+    if (!saved || !safeEqual(String(q.query.state), saved)) return fail('state');
+  }
+  if (!q.query.code) return fail('failed');
+  try { await saveInstall(await oauthToken({ grant_type: 'authorization_code', code: String(q.query.code), redirect_uri: `${config.appUrl}/oauth/callback` })); } catch (e) {
+    if (!(e instanceof ApiError)) throw e;
+    console.error('install failed', e.status, e.message); return fail(e.status === 400 ? 'expired' : e.status === 401 ? 'client' : 'failed');
+  }
+  s.redirect('/installed');
 }));
 app.all('/api/cron', h(async (q, s) => {
   if (!config.cronSecret || !safeEqual(q.get('authorization') || '', `Bearer ${config.cronSecret}`)) return s.sendStatus(401);
@@ -53,7 +89,7 @@ app.all('/api/cron', h(async (q, s) => {
 }));
 
 const api = express.Router(); app.use('/api', api);
-api.get('/config', (_q, s) => s.json({ appName: config.appName, demo: config.demo, support: config.supportEmail, installUrl: config.ghl.installUrl }));
+api.get('/config', (_q, s) => s.json({ appName: config.appName, demo: config.demo, support: config.supportEmail, installUrl: config.ghl.installUrl && '/oauth/start' }));
 api.post('/session', h(async (q, s) => {
   let u;
   if (config.demo) u = q.body.as === 'client' ? { companyId: 'demo_agency', type: 'account', role: 'admin', activeLocation: 'loc_sunset', userName: 'Client user' } : { companyId: 'demo_agency', type: 'agency', role: 'admin', userName: 'Dana Whitfield' };
@@ -64,7 +100,7 @@ api.post('/session', h(async (q, s) => {
 
 api.use((q, _s, n) => {
   q.user = readSession((q.get('authorization') || '').replace(/^Bearer /, ''));
-  if (!q.user) return n(new UserError('Your session ended. Reload the page.', 401));
+  if (!q.user?.c) return n(new UserError('Your session ended. Reload the page.', 401));
   if (!q.user.admin && q.method !== 'GET') return n(new UserError('Only account admins can do this.', 403));
   n();
 });
@@ -227,7 +263,7 @@ M.post('/checkout', h(async (q, s) => {
   const a = await agencyOf(q.user.c); if (!(await owes(q))) throw new UserError('Nothing to pay.');
   if (config.demo) { await (await getStore()).patch('migrations', q.mig._id, { paid: true }); return s.json({ paid: true }); }
   const zero = ['jpy', 'krw', 'vnd', 'clp', 'xaf', 'xof', 'pyg', 'ugx', 'rwf', 'bif', 'djf', 'gnf', 'kmf', 'mga', 'vuv', 'xpf'].includes(a.currency);
-  const c = await stripe(decrypt(a.stripe), 'POST', '/checkout/sessions', { mode: 'payment', success_url: `${config.appUrl}/paid.html`, cancel_url: `${config.appUrl}/paid.html?cancelled=1`, client_reference_id: q.mig._id, 'metadata[migration]': q.mig._id, 'line_items[0][quantity]': 1, 'line_items[0][price_data][currency]': a.currency, 'line_items[0][price_data][unit_amount]': Math.round(a.price * (zero ? 1 : 100)), 'line_items[0][price_data][product_data][name]': `${q.mig.sourceName} migration` });
+  const c = await stripe(decrypt(a.stripe), 'POST', '/checkout/sessions', { mode: 'payment', success_url: `${config.appUrl}/paid`, cancel_url: `${config.appUrl}/paid?cancelled=1`, client_reference_id: q.mig._id, 'metadata[migration]': q.mig._id, 'line_items[0][quantity]': 1, 'line_items[0][price_data][currency]': a.currency, 'line_items[0][price_data][unit_amount]': Math.round(a.price * (zero ? 1 : 100)), 'line_items[0][price_data][product_data][name]': `${q.mig.sourceName} migration` });
   await (await getStore()).patch('migrations', q.mig._id, { checkout: c.id }); s.json({ url: c.url });
 }));
 M.post('/checkout/verify', h(async (q, s) => {

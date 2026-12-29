@@ -185,7 +185,7 @@ function contactKey(w, r) {
 
 /** Split a record into built-in values and custom field values, using the approved mapping. */
 export function mapped(w, r) {
-  const std = {}, custom = [], stdTypes = { email: 'email', phone: 'phone', monetaryValue: 'number', forecastProbability: 'number', forecastExpectedCloseDate: 'date', dateOfBirth: 'date', tags: 'multiselect' };
+  const std = {}, custom = [], lost = [], stdTypes = { email: 'email', phone: 'phone', monetaryValue: 'number', forecastProbability: 'number', forecastExpectedCloseDate: 'date', dateOfBirth: 'date', tags: 'multiselect' };
   for (const m of w.p.fields) {
     if (m.to === 'skip') continue;
     const f = w.object.fields.find((x) => x.key === m.from), raw = r.fields[m.from];
@@ -194,18 +194,22 @@ export function mapped(w, r) {
       if (v !== null && v !== '') std[k] = v;
     } else {
       const t = w.resources.fields[`${w.object.key}|${m.from}`]; if (!t) continue;
-      const v = convert(raw, f, f?.type === 'boolean' && t.type === 'text' ? 'boolean' : t.type, w.options.dateOrder);
+      let v = convert(raw, f, f?.type === 'boolean' && t.type === 'text' ? 'boolean' : t.type, w.options.dateOrder);
+      if (t.options && v !== null && v !== '') { // the CRM refuses the whole record when one choice is unknown
+        const fit = [v].flat().map((x) => t.options.find((o) => o.trim().toLowerCase() === String(x).trim().toLowerCase()) ?? (lost.push(`${f?.label || m.from}: ${x}`), null)).filter((x) => x !== null);
+        v = Array.isArray(v) ? fit : fit[0] ?? null;
+      }
       if (v !== null && v !== '' && !(Array.isArray(v) && !v.length)) custom.push({ id: t.id, fieldValue: v });
     }
   }
-  return { std, custom };
+  return { std, custom, ...(lost.length && { warn: `Imported without a value that is not one of the field's choices (${lost.join(', ').slice(0, 200)})` }) };
 }
 const owner = (w, r) => (r.owner && w.plan.owners[r.owner]) || undefined;
 const clean = (o) => JSON.parse(JSON.stringify(o));
 
 const WRITERS = {
   async contacts(w, r, prev, pending) {
-    const { std, custom } = mapped(w, r), { tags = [], name, ...rest } = std, dnd = {};
+    const { std, custom, warn } = mapped(w, r), { tags = [], name, ...rest } = std, dnd = {};
     for (const ch of ['email', 'call', 'sms']) { if (rest['dnd.' + ch]) dnd[ch] = { status: 'active', message: `Opted out in ${w.mig.sourceName}` }; delete rest['dnd.' + ch]; }
     if (name && !rest.firstName && !rest.lastName) { const s = name.split(/\s+/); rest.firstName = s[0]; if (s.length > 1) rest.lastName = s.slice(1).join(' '); }
     if (!rest.email && !rest.phone && !rest.firstName && !rest.lastName) return { result: 'skipped', why: 'No name, email or phone' };
@@ -218,7 +222,7 @@ const WRITERS = {
       if (prev.hash === h) return { result: 'unchanged', ghlId: prev.ghlId };
       if (w.options.existing === 'update' || prev.created) await w.ghl.updateContact(prev.ghlId, body);
       if (allTags.length) await w.ghl.addTags(prev.ghlId, allTags);
-      link(prev.ghlId); return { result: 'updated', ghlId: prev.ghlId, hash: h };
+      link(prev.ghlId); return { result: 'updated', ghlId: prev.ghlId, hash: h, warn };
     }
     const reachable = body.email || body.phone; let id, made;
     if (reachable && w.options.existing === 'update') {
@@ -226,12 +230,12 @@ const WRITERS = {
     } else {
       if (!reachable) await pending();
       try { id = (await w.ghl.createContact(body)).contact.id; made = true; } catch (e) {
-        id = e.status === 400 && (e.body?.meta?.contactId || e.body?.meta?.id); if (!id) throw e; made = false; // already in the CRM: keep it as it is
+        id = e.status === 400 && e.body?.error?.details?.contactId; if (!id) throw e; made = false; // already in the CRM: keep it as it is
       }
     }
     // Tags are added separately, because sending them with an upsert would replace the tags a contact already has.
     if (allTags.length) await w.ghl.addTags(id, allTags);
-    link(id); return { result: made ? 'created' : 'updated', ghlId: id, hash: h };
+    link(id); return { result: made ? 'created' : 'updated', ghlId: id, hash: h, warn };
   },
 
   async companies(w, r, prev, pending) {
@@ -244,7 +248,7 @@ const WRITERS = {
   },
 
   async opportunities(w, r, prev, pending) {
-    const { std, custom } = mapped(w, r), pipe = w.resources.pipelines[r.pipeline];
+    const { std, custom, warn } = mapped(w, r), pipe = w.resources.pipelines[r.pipeline];
     if (!std.name) return { result: 'skipped', why: 'No deal name' };
     if (!pipe) { if (w.plan.pipelines[r.pipeline]?.to === 'skip') return { result: 'skipped', why: 'Its pipeline is switched off' }; throw bad(`Its pipeline (${r.pipeline || 'none'}) is not in the mapping. Refresh the source and map it.`); }
     const stage = pipe.stages[r.stage]; if (!stage) throw bad(`Its stage (${r.stage || 'none'}) is not in the mapping. Refresh the source and map it.`);
@@ -255,10 +259,10 @@ const WRITERS = {
     const prob = std.forecastProbability; if (prob !== undefined) std.forecastProbability = Math.max(0, Math.min(100, prob > 0 && prob <= 1 && w.mig.source === 'hubspot' ? prob * 100 : prob));
     const body = clean({ ...std, pipelineId: pipe.id, pipelineStageId: stage, status, assignedTo: owner(w, r), ...(custom.length && { customFields: custom }) });
     const h = hash([body, contactId]), info = { hash: h, contactId, value: std.monetaryValue || 0, stage: `${r.pipeline}|${r.stage}`, status };
-    if (prev?.ghlId) { if (prev.hash === h) return { result: 'unchanged', ghlId: prev.ghlId }; await w.ghl.updateOpportunity(prev.ghlId, body); return { result: 'updated', ghlId: prev.ghlId, ...info }; }
+    if (prev?.ghlId) { if (prev.hash === h) return { result: 'unchanged', ghlId: prev.ghlId }; await w.ghl.updateOpportunity(prev.ghlId, body); return { result: 'updated', ghlId: prev.ghlId, ...info, warn }; }
     await pending();
     const made = await w.ghl.createOpportunity({ ...body, ...(contactId && { contactId }) });
-    return { result: 'created', ghlId: made.id, ...info, ...(!contactId && r.contacts?.length && { warn: 'Imported without a contact, because its contact was not imported' }) };
+    return { result: 'created', ghlId: made.id, ...info, warn, ...(!contactId && r.contacts?.length && { warn: 'Imported without a contact, because its contact was not imported' }) };
   },
 
   async object(w, r, prev, pending) {

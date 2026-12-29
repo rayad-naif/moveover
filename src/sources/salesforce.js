@@ -1,6 +1,5 @@
 import { request, UserError, pool } from '../http.js';
 
-const API = '/services/data/v62.0';
 const NAME = /^[A-Za-z][A-Za-z0-9_]*$/;
 const TYPES = { double: 'number', int: 'number', long: 'number', currency: 'number', percent: 'number', date: 'date', datetime: 'date', boolean: 'boolean', picklist: 'select', multipicklist: 'multiselect', phone: 'phone', textarea: 'longtext', url: 'url' };
 const STD = [['Contact', 'contacts'], ['Lead', 'contacts'], ['Account', 'companies'], ['Opportunity', 'deals'], ['Note', 'notes'], ['Task', 'tasks']];
@@ -19,11 +18,20 @@ async function auth(c, fresh) {
   const v = { token: t.access_token, base: origin(t.instance_url || base), until: Date.now() + 20 * 60e3 };
   tokens.set(k, v); return v;
 }
+/** The newest API version this Salesforce org offers, so the app never ends up on a retired one. */
+async function version(a) {
+  if (!a.api) {
+    const v = await request(`${a.base}/services/data`, { label: 'Salesforce', headers: { Authorization: `Bearer ${a.token}` } }).catch(() => null);
+    const top = (Array.isArray(v) ? v : []).map((x) => x.version).filter((x) => /^\d+\.\d$/.test(x)).sort((x, y) => y - x)[0];
+    a.api = `/services/data/v${top || '62.0'}`;
+  }
+  return a.api;
+}
 async function call(c, path) {
-  const go = async (a) => request(a.base + path, { label: 'Salesforce', headers: { Authorization: `Bearer ${a.token}` } });
+  const go = async (a) => request(a.base + (await version(a)) + path, { label: 'Salesforce', headers: { Authorization: `Bearer ${a.token}` } });
   try { return await go(await auth(c)); } catch (e) { if (e.status !== 401) throw e; return go(await auth(c, true)); }
 }
-const soql = (c, q) => call(c, `${API}/query?q=${encodeURIComponent(q)}`);
+const soql = (c, q) => call(c, `/query?q=${encodeURIComponent(q)}`);
 
 export async function connect(c) {
   const r = await soql(c, 'SELECT Name FROM Organization LIMIT 1');
@@ -32,12 +40,12 @@ export async function connect(c) {
 
 export async function discover(c) {
   const notes = [];
-  const all = (await call(c, `${API}/sobjects`)).sobjects.filter((s) => s.queryable);
+  const all = (await call(c, `/sobjects`)).sobjects.filter((s) => s.queryable);
   const custom = all.filter((s) => s.custom && s.name.endsWith('__c') && s.layoutable !== false).slice(0, 40).map((s) => [s.name, 'custom']);
   const objects = (await pool([...STD, ...custom], 4, async ([key, role]) => {
     if (!all.some((s) => s.name === key)) return null;
     try {
-      const d = await call(c, `${API}/sobjects/${key}/describe`);
+      const d = await call(c, `/sobjects/${key}/describe`);
       const count = (await soql(c, `SELECT COUNT() FROM ${key}`)).totalSize;
       const fields = d.fields.filter((f) => !['address', 'location', 'base64', 'complexvalue'].includes(f.type) && f.name !== 'Id').map((f) => ({
         key: f.name, label: f.label, custom: f.custom, type: TYPES[f.type] || 'text', ...(f.referenceTo?.length && { ref: f.referenceTo }),
@@ -50,7 +58,7 @@ export async function discover(c) {
   const st = (await soql(c, 'SELECT MasterLabel, ApiName, IsClosed, IsWon FROM OpportunityStage WHERE IsActive = true ORDER BY SortOrder')).records;
   let automations = [];
   try {
-    const f = await call(c, `${API}/tooling/query?q=${encodeURIComponent('SELECT Id, DeveloperName, ActiveVersionId FROM FlowDefinition LIMIT 200')}`);
+    const f = await call(c, `/tooling/query?q=${encodeURIComponent('SELECT Id, DeveloperName, ActiveVersionId FROM FlowDefinition LIMIT 200')}`);
     automations = f.records.map((x) => ({ id: x.Id, name: x.DeveloperName.replace(/_/g, ' '), active: !!x.ActiveVersionId, steps: [{ type: 'manual', text: 'Open this Flow in Salesforce and describe its steps here' }] }));
   } catch (e) { notes.push('Flows could not be listed: ' + e.message); }
   notes.push('Salesforce Lead records are imported as contacts and tagged "lead". Leads already converted are skipped. Files and enhanced notes are not included.');

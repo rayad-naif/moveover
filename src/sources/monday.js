@@ -1,7 +1,7 @@
 import { request, UserError } from '../http.js';
 
 async function gql(c, query, variables) {
-  const r = await request('https://api.monday.com/v2', { method: 'POST', idempotent: true, label: 'monday', headers: { Authorization: c.token, 'API-Version': '2026-01' }, json: { query, variables } });
+  const r = await request('https://api.monday.com/v2', { method: 'POST', idempotent: true, label: 'monday', headers: { Authorization: c.token, 'API-Version': '2026-10' }, json: { query, variables } });
   if (r.errors?.length) throw new UserError(`monday: ${r.errors[0].message}`, 502);
   return r.data;
 }
@@ -17,10 +17,11 @@ const guess = (name) => (/contact|people|lead|client|customer|subscriber/i.test(
 export async function discover(c) {
   const boards = [];
   for (let page = 1; page <= 10; page++) {
-    const b = (await gql(c, 'query ($p: Int!) { boards(limit: 25, page: $p, state: active) { id name type items_count groups { id title } columns { id title type settings_str } } }', { p: page })).boards;
+    const b = (await gql(c, 'query ($p: Int!) { boards(limit: 25, page: $p, state: active) { id name type items_count groups { id title } columns { id title type settings } } }', { p: page })).boards;
     boards.push(...b.filter((x) => !x.type || x.type === 'board')); if (b.length < 25) break;
   }
-  const users = (await gql(c, '{ users(limit: 500) { id name email } }')).users;
+  const users = [];
+  for (let page = 1; page <= 20; page++) { const u = (await gql(c, 'query ($p: Int!) { users(limit: 500, page: $p) { id name email } }', { p: page })).users; users.push(...u); if (u.length < 500) break; }
   const objects = boards.map((b) => ({
     key: b.id, label: b.name, role: guess(b.name), count: b.items_count, flexible: true,
     fields: [{ key: 'name', label: 'Item name', type: 'text' }, ...b.columns.filter((x) => x.type !== 'name' && !SKIP.has(x.type)).map((x) => ({ key: x.id, label: x.title, type: TYPES[x.type] || 'text', custom: true, ...options(x) }))],
@@ -34,8 +35,8 @@ export async function discover(c) {
 }
 function options(col) {
   try {
-    const s = JSON.parse(col.settings_str || '{}').labels;
-    const l = Array.isArray(s) ? s.map((x) => x.name) : Object.values(s || {});
+    const s = (typeof col.settings === 'string' ? JSON.parse(col.settings) : col.settings || {}).labels;
+    const l = Array.isArray(s) ? s.filter((x) => !x?.is_deactivated) : Object.values(s || {});
     const v = l.map((x) => (typeof x === 'string' ? x : x?.label || x?.name)).filter(Boolean);
     return v.length ? { options: v.map((x) => ({ value: x, label: x })) } : {};
   } catch { return {}; }

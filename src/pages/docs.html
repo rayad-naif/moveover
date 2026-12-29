@@ -1,0 +1,36 @@
+<div class="doc"><nav class="toc" aria-label="On this page"><h2>On this page</h2><a href="#install">Install</a><a href="#connect">Connect the old CRM</a><a href="#check">Check the data</a><a href="#map">Approve the mapping</a><a href="#import">Test and import</a><a href="#sync">Sync until switch-over</a><a href="#report">Read the report</a><a href="#undo">Undo</a><a href="#rebuild">Workflows, courses and pages</a><a href="#agency">Charge your clients</a><a href="#limits">Limits</a><a href="#remove">Uninstall</a><a href="#help">Get help</a></nav>
+<article><h1>Guide</h1><p class="lead">Everything you need to move a business into {{crm}}.</p>
+
+<h2 id="install">Install</h2><ol><li>Open the app in the marketplace and choose <strong>Install</strong>. An agency admin can install it for one account, several or all of them.</li><li>Approve the permissions. The app uses them to create contacts, deals, fields, notes and the other records you import.</li><li>Open {{app}} from the left menu. If you do not see it, reload the page.</li></ol>
+<p>Only admins can start, change or delete a migration. Other users can look.</p>
+
+<h2 id="connect">Connect the old CRM</h2><p>Use a key that can only read, wherever the old CRM lets you. {{app}} never writes to it.</p>
+<h3>HubSpot</h3><ol><li>In HubSpot, open <strong>Development</strong>, then <strong>Keys</strong>, then <strong>Service keys</strong>. You need to be a super admin or have developer tools access.</li><li>Create a service key with read access to contacts, companies, deals, owners, custom objects and their schemas. Add <strong>automation</strong> to read your workflows.</li><li>Copy the key and paste it into {{app}}.</li></ol><p>A private app token you already have also works.</p>
+<h3>Salesforce</h3><ol><li>In Setup, create an <strong>External Client App</strong> and turn on OAuth with the <code>api</code> scope.</li><li>Enable the <strong>Client Credentials</strong> flow and choose a <strong>Run As</strong> user who can see every record you want to move.</li><li>Copy the consumer key and secret. Paste them with your My Domain address, such as <code>https://yourcompany.my.salesforce.com</code>.</li></ol>
+<h3>Pipedrive</h3><ol><li>Open <strong>Personal preferences</strong>, then <strong>API</strong>.</li><li>Copy the token. Use an admin’s token, because it only sees what that person can see.</li></ol>
+<h3>monday.com</h3><ol><li>Click your avatar, open <strong>Developers</strong>, then <strong>My access tokens</strong>.</li><li>Copy the token. After connecting, choose in Mapping what each board should become.</li></ol>
+<h3>Skool</h3><ol><li>As a group admin, open <strong>Members</strong> and choose <strong>Export CSV</strong>.</li><li>Upload the file. Tier, join date and answers become fields you can map.</li></ol><p>Skool has no public API, so posts, comments and payment methods cannot be moved. Rebuild the classroom with the Course builder.</p>
+<h3>CSV files</h3><p>Upload one file each for contacts, companies, deals, notes and tasks. The first row must hold the column names. Put the contact’s email in every deal, note and task row, so each one lands on the right person.</p>
+
+<h2 id="check">Check the data</h2><p>The data check is free and changes nothing. It reads up to 5,000 records of each type and shows duplicates, bad emails and phone numbers, opt-outs, empty fields, deal value by stage and an estimated import time. Clean up the old CRM first if the numbers look wrong.</p>
+
+<h2 id="map">Approve the mapping</h2><ul><li><strong>Fields:</strong> each one gets a suggested place. Choose another, create a new field, or skip it.</li><li><strong>Pipelines and stages:</strong> match them to existing ones or let the app create them.</li><li><strong>Owners:</strong> matched by email. Anyone without a match is left unassigned.</li><li><strong>Existing contacts:</strong> update them or leave them as they are. Tags are always kept.</li></ul><p>Dropdown choices are created with the field. If a record holds a value that is not one of the choices, the record is imported without it and the report says so.</p>
+
+<h2 id="import">Test and import</h2><ol><li>Run the test. It imports up to 50 records of each type into the real account.</li><li>Open a few contacts and deals in {{crm}} and check them.</li><li>Run the full import. You can close the window and it carries on.</li></ol>
+<p>The CRM limits how fast any app may write, so large accounts take hours. Fifty thousand contacts take at least four. You can pause, resume, and retry failed records. Running an import again does not create duplicates.</p>
+
+<h2 id="sync">Sync until switch-over</h2><p>After the full import, turn on syncing to copy new and changed records every hour, every 6 hours or once a day. Changes go one way, from the old CRM to {{crm}}. File imports cannot sync.</p>
+
+<h2 id="report">Read the report</h2><p>The report compares old totals with new ones, checks them against live numbers from {{crm}}, and lists every record that was skipped or failed with the reason. Download the list as CSV to work through it.</p><p>A record marked <strong>unknown</strong> means the CRM stopped answering while it was being created. Look for it before you clear the mark, or you may create it twice.</p>
+
+<h2 id="undo">Undo</h2><p>Undo removes the records this app created. It does not reverse updates to contacts that already existed, and it leaves new fields, pipelines and workflows in place.</p>
+
+<h2 id="rebuild">Workflows, courses and pages</h2><ul><li><strong>Workflows:</strong> write the steps in plain words. Waits, SMS, tags and webhooks are created as a draft. Every other step goes on a to-do list. The CRM must have switched on the workflow API for the account. If you see a message that it is off, look under Settings, Labs, or ask CRM support.</li><li><strong>Courses:</strong> paste an outline to create draft modules and lessons.</li><li><strong>Pages:</strong> enter the address of a public page you have permission to copy. You get clean code to paste into a custom code block. Forms have to be rebuilt by hand.</li></ul>
+
+<h2 id="agency">Charge your clients</h2><ol><li>Open <strong>Agency settings</strong> and add your name, logo and colour.</li><li>Paste a Stripe secret key, or a restricted key that can write Checkout Sessions.</li><li>Set a price per migration.</li></ol><p>Clients can check their data and run a test for free. The full import opens after they pay. The money goes to your Stripe account, so refunds and tax are yours to handle.</p>
+
+<h2 id="limits">Limits</h2><ul><li>Websites, funnels, forms and surveys cannot be created by any app.</li><li>Emails, call recordings and files are not moved.</li><li>Extra company fields without a matching place are not moved.</li><li>If the account allows one deal per contact in each pipeline, extra deals fail until you turn on duplicate opportunities.</li></ul>
+
+<h2 id="remove">Uninstall</h2><p>Remove the app from the marketplace’s installed apps page. {{app}} then loses access and deletes what it stored for that account, including saved keys. Records already imported stay in {{crm}}. Afterwards, delete the key you made in the old CRM.</p>
+
+<h2 id="help">Get help</h2><p>Contact {{support}}. Include the account name and the message you saw. Never send a password or an API key.</p></article></div>
